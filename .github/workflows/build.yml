@@ -49,7 +49,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,6 +58,11 @@ jobs:
         with:
           name: Sahran
       - run: sha256sum Sahran.exe > Sahran.exe.sha256
-      - run: gh release create "$GITHUB_REF_NAME" Sahran.exe Sahran.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "Sahran $GITHUB_REF_NAME" --generate-notes
+      # The release may already exist if it was published from the website; then just add the files.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Sahran $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" Sahran.exe Sahran.exe.sha256 --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
