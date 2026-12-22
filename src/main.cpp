@@ -366,6 +366,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
+    // Take DLLs from System32 only, never from the folder Sahran.exe happens to sit in (see CMakeLists.txt).
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     bool startHidden = wcsstr(cmd, L"--tray") != nullptr;
     CreateMutexW(nullptr, FALSE, L"Local\\SahranSingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {                  // already running: bring it forward

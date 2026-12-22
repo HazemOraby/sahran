@@ -20,7 +20,8 @@ static bool saved() { return RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"LidPlan"
 
 int main() {
     if (saved()) { printf("Sahran is in use on this account; quit it first.\n"); return 2; }
-    lid = 1; check("turning on sets 'do nothing'", lidIgnore() && lid == 0 && applied == 1);
+    lid = 1; regSet(L"LidOld", 999); check("a damaged record falls back to sleep", RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"LidPlan", REG_BINARY, &plan, sizeof plan) == 0 && (lid = 0, lidRestore(), lid == 1));
+    lid = 1; applied = 0; check("turning on sets 'do nothing'", lidIgnore() && lid == 0 && applied == 1);
     check("turning on twice keeps the original", lidIgnore() && regGet(L"LidOld", 99) == 1);
     lidRestore(); check("turning off restores sleep", lid == 1 && !saved());
     lid = 2; lidIgnore(); lidRestore(); check("hibernate is restored as hibernate", lid == 2);

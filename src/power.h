@@ -54,7 +54,7 @@ static bool lidApplyScheme(const GUID& scheme) {     // re-activating the curren
 static void lidRestore() {
     GUID scheme; DWORD sz = sizeof scheme;
     if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"LidPlan", RRF_RT_REG_BINARY, nullptr, &scheme, &sz) != ERROR_SUCCESS || sz != sizeof scheme) return;
-    DWORD old = regGet(L"LidOld", 1), now = 0;
+    DWORD old = regGet(L"LidOld", 1), now = 0; if (old > 3) old = 1;   // 0 nothing, 1 sleep, 2 hibernate, 3 shut down
     // If someone changed it in Control Panel meanwhile, their choice wins.
     if (PowerReadACValueIndex(nullptr, &scheme, &SUB_BUTTONS, &LID_ACTION, &now) == ERROR_SUCCESS && now == 0) {
         if (PowerWriteACValueIndex(nullptr, &scheme, &SUB_BUTTONS, &LID_ACTION, old) != ERROR_SUCCESS) return;   // keep the record, retry later

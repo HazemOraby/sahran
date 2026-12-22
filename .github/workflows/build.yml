@@ -13,20 +13,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake
       - run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake && cmake --build build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Sahran
-          path: build/*.exe
+          path: |
+            build/*.exe
+            build/fake.dll
 
   # Runs the real program on real Windows and asks Windows itself whether it is being kept awake.
   test:
     needs: build
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Sahran
       - name: Lid setting is always restored
@@ -47,6 +49,56 @@ jobs:
           $after = powercfg /requests | Out-String
           if ($after -match 'Sahran') { throw 'The power request outlived the program' }
 
+      - name: The real lid setting is changed and put back
+        shell: pwsh
+        run: |
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 1
+          powercfg /setactive SCHEME_CURRENT
+          $on = .\lid_real.exe on
+          $off = .\lid_real.exe off
+          "while on: $on, after: $off"
+          if ($on -ne '0' -or $off -ne '1') { throw 'The lid setting was not changed and restored' }
+          exit 0
+
+      # Fake system DLLs are put next to the program. The control copy shows that the trap works.
+      - name: DLLs planted next to the program are ignored
+        shell: pwsh
+        run: |
+          $names = 'gdiplus','dwmapi','powrprof','usp10','uxtheme','version','textshaping','winmm','propsys','profapi','cryptbase','windowscodecs'
+          mkdir trap | Out-Null
+          Copy-Item Sahran.exe trap
+          foreach ($n in $names) { Copy-Item fake.dll "trap\$n.dll" }
+          Push-Location trap
+          $app = Start-Process .\Sahran.exe -PassThru
+          Start-Sleep 6
+          $alive = -not $app.HasExited
+          $window = (Get-Process -Id $app.Id -ErrorAction SilentlyContinue).MainWindowTitle
+          $loaded = (Get-Process -Id $app.Id).Modules | Where-Object { $names -contains [IO.Path]::GetFileNameWithoutExtension($_.FileName) }
+          $loaded | ForEach-Object { $_.FileName }
+          Stop-Process $app -Force -ErrorAction SilentlyContinue
+          Pop-Location
+          "running: $alive, window: $window"
+          if (-not $alive) { throw 'Sahran did not stay running' }
+          if (Test-Path trap\PLANTED_DLL_WAS_LOADED.txt) { throw 'A planted DLL was loaded' }
+          if ($loaded | Where-Object { $_.FileName -like '*\trap\*' }) { throw 'A planted DLL was loaded' }
+          Push-Location trap
+          Copy-Item ..\fake.dll .
+          Add-Type -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string n);' -Name K -Namespace W
+          [IO.Directory]::SetCurrentDirectory((Get-Location).Path)
+          [W.K]::LoadLibrary((Join-Path (Get-Location) 'fake.dll')) | Out-Null
+          if (-not (Test-Path PLANTED_DLL_WAS_LOADED.txt)) { throw 'The trap itself does not work' }
+          Pop-Location
+          exit 0
+
+      - name: Microsoft Defender scan
+        shell: pwsh
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Null
+          Get-MpComputerStatus | Select-Object AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          & $mp -Scan -ScanType 3 -File "$PWD\Sahran.exe" -DisableRemediation
+          if ($LASTEXITCODE -ne 0) { throw "Defender reported a problem ($LASTEXITCODE)" }
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, test]
@@ -54,7 +106,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Sahran
       - run: sha256sum Sahran.exe > Sahran.exe.sha256

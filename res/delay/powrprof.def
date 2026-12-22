@@ -1,0 +1,7 @@
+LIBRARY powrprof.dll
+EXPORTS
+  GetPwrCapabilities
+  PowerGetActiveScheme
+  PowerReadACValueIndex
+  PowerSetActiveScheme
+  PowerWriteACValueIndex

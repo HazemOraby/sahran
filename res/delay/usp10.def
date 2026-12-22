@@ -1,0 +1,6 @@
+LIBRARY usp10.dll
+EXPORTS
+  ScriptStringAnalyse
+  ScriptStringFree
+  ScriptStringOut
+  ScriptString_pSize
