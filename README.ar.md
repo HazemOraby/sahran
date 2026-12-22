@@ -12,6 +12,8 @@
 
 <p align="center"><img src="docs/screenshots.png" width="840" alt="سهران بالإنجليزي وبالعربي وهو متوقف"></p>
 
+<p align="center"><a href="docs/demo.mp4"><img src="docs/demo-poster.png" width="640" alt="شغّل الفيديو"></a><br><a href="docs/demo.mp4">اتفرج على الفيديو في 40 ثانية</a></p>
+
 ## بيعمل إيه
 
 - **ضغطة واحدة.** العين مفتوحة يعني الجهاز سهران، ومقفولة يعني يقدر ينام.

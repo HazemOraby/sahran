@@ -12,6 +12,8 @@
 
 <p align="center"><img src="docs/screenshots.png" width="840" alt="Sahran in English, in Arabic, and switched off"></p>
 
+<p align="center"><a href="docs/demo.mp4"><img src="docs/demo-poster.png" width="640" alt="Play the demo video"></a><br><a href="docs/demo.mp4">Watch the 40-second demo (Egyptian Arabic voice-over, English text)</a></p>
+
 ## What it does
 
 - **One click.** The eye is open when your PC is being kept awake, closed when it isn't.
