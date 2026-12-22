@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 cmake
+      - run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake && cmake --build build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sahran
+          path: build/*.exe
+
+  # Runs the real program on real Windows and asks Windows itself whether it is being kept awake.
+  test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sahran
+      - name: Lid setting is always restored
+        shell: pwsh
+        run: |
+          .\lid_test.exe
+          exit $LASTEXITCODE
+      - name: Windows reports the power request, then its release
+        shell: pwsh
+        run: |
+          $app = Start-Process .\Sahran.exe -PassThru
+          Start-Sleep 5
+          $during = powercfg /requests | Out-String
+          $during
+          if ($during -notmatch 'Sahran') { throw 'Sahran is running but Windows shows no power request from it' }
+          Stop-Process $app -Force
+          Start-Sleep 2
+          $after = powercfg /requests | Out-String
+          if ($after -match 'Sahran') { throw 'The power request outlived the program' }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sahran
+      - run: sha256sum Sahran.exe > Sahran.exe.sha256
+      - run: gh release create "$GITHUB_REF_NAME" Sahran.exe Sahran.exe.sha256 --repo "$GITHUB_REPOSITORY" --title "Sahran $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

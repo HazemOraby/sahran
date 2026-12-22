@@ -1,0 +1,87 @@
+<p align="center"><img src="docs/banner.png" alt="Sahran: a grid of sleeping eyes with one wide awake"></p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>Download for Windows</b></a> ·
+  <a href="README.ar.md">بالعربي</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
+
+<p align="center"><a href="../../actions/workflows/build.yml"><img src="../../actions/workflows/build.yml/badge.svg" alt="Build status"></a></p>
+
+**Sahran** (سهران, Arabic for "staying up late") stops your Windows PC from going to sleep in the middle of a download, a render, a backup, or an AI agent working through a long task. Open it and your PC stays up. Click the eye and it can sleep again.
+
+<p align="center"><img src="docs/screenshots.png" width="840" alt="Sahran in English, in Arabic, and switched off"></p>
+
+## What it does
+
+- **One click.** The eye is open when your PC is being kept awake, closed when it isn't.
+- **Stops by itself.** After 30 minutes to 12 hours, or as soon as an app you pick closes.
+- **Lets the screen turn off.** Only the PC stays awake, unless you ask for the screen too.
+- **Works with the lid closed.** Optional, for laptops on the charger.
+- **Looks after your battery.** Lets go at 20%, so a forgotten laptop can still sleep.
+- **English and Arabic.** Switch with one button; the whole window mirrors for right-to-left.
+- **Lives in the tray.** Close the window and it keeps going next to the clock.
+- **One small file.** No installer, no admin rights, no internet access.
+
+## Install
+
+1. Download `Sahran.exe` from the [latest release](../../releases/latest).
+2. Put it wherever you like and double-click it.
+
+Needs 64-bit Windows 10 (version 1703 or later) or Windows 11. The file isn't code-signed, so the first time Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**, or [build it yourself](#build).
+
+To remove it, turn off **Start with Windows**, quit from the tray, and delete the file.
+
+## Good to know
+
+- **Closing the lid or pressing the power button** still puts the PC to sleep unless the lid option is on. That option works only while charging. Don't put a running laptop in a bag: it can overheat.
+- **On battery**, some newer laptops (those with Modern Standby) sleep a few minutes after the screen turns off, whatever apps ask for. Plug in, or keep the screen on.
+- **"When an app closes"** waits for the program to quit, not for a download inside it to finish.
+- **Work computers** may have policies that override any of this.
+
+## How it works
+
+Sahran asks Windows to stay awake through its official [power request API](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-powersetrequest). It doesn't move the mouse or press fake keys. If Sahran crashes or is killed, Windows drops the request by itself.
+
+You can check it from an administrator terminal:
+
+```
+powercfg /requests
+```
+
+The lid is the one exception: Windows only offers it as a power plan setting. Sahran changes the "plugged in" value, remembers the old one, and puts it back when you turn it off, quit, or sign out. After a crash it is put back the next time Sahran starts.
+
+Your choices are kept in the registry under `HKEY_CURRENT_USER\Software\Sahran`.
+
+## Build
+
+You need CMake and [MinGW-w64](https://www.mingw-w64.org/).
+
+On Linux or macOS:
+
+```sh
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake
+cmake --build build
+```
+
+On Windows, with MinGW-w64 on your `PATH`:
+
+```sh
+cmake -B build -G "MinGW Makefiles"
+cmake --build build
+```
+
+| Path | What's there |
+| --- | --- |
+| `src/main.cpp` | Window, drawing, tray, menus |
+| `src/power.h` | Everything that talks to Windows power management |
+| `src/strings.h` | All text, in both languages |
+| `tests/lid_test.cpp` | Checks that the lid setting is always restored |
+
+## Contributing
+
+Bug reports and pull requests are welcome. To add a language, add one block to [`src/strings.h`](src/strings.h).
+
+## License
+
+[MIT](LICENSE)
