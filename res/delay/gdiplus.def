@@ -17,8 +17,11 @@ EXPORTS
   GdipDeletePath
   GdipDeletePen
   GdipDisposeImage
+  GdipDrawArc
+  GdipDrawBezier
   GdipDrawEllipse
   GdipDrawLine
+  GdipDrawLines
   GdipDrawPath
   GdipFillEllipse
   GdipFillPath

@@ -104,6 +104,8 @@ static void text(Graphics& g, const wchar_t* s, float px, bool bold, Color c, fl
     HGDIOBJ old = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, c.ToCOLORREF());
     RECT q = { (int)S(x), (int)S(y), (int)S(x + w), (int)S(y + h) };
     bool rtl = T().rtl, right = (al == START) == rtl; int n = lstrlenW(s); SCRIPT_STRING_ANALYSIS ssa = nullptr;
+    // The direction marks keep mixed lines such as "لما Claude يقفل" in the right order.
+    std::wstring marked = rtl ? L"\u202B" + std::wstring(s) + L"\u202C" : s; s = marked.c_str(); n = (int)marked.size();
     HRESULT ok = ScriptStringAnalyse(dc, s, n, n * 3 / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl ? SSA_RTL : 0), 0, nullptr, nullptr, nullptr, nullptr, nullptr, &ssa);
     const SIZE* sz = SUCCEEDED(ok) ? ScriptString_pSize(ssa) : nullptr;
     if (sz && sz->cx <= q.right - q.left) {
@@ -284,7 +286,8 @@ static void runThen() {
 }
 
 // ---------- menus ----------
-struct OpenApp { std::wstring exe, name, title; };
+#include "menu.h"
+struct OpenApp { std::wstring exe, name, title, path; };
 // The name people know it by ("Google Chrome"), from the program's own version info; else its file name.
 static std::wstring niceName(const std::wstring& path, const std::wstring& exe) {
     DWORD n = GetFileVersionInfoSizeW(path.c_str(), nullptr); std::vector<BYTE> d(n); struct { WORD lang, page; }* tr; wchar_t* v; UINT len;
@@ -306,33 +309,35 @@ static BOOL CALLBACK collectApps(HWND h, LPARAM l) {
     // These host other programs' windows, so they say nothing about any one app.
     for (const wchar_t* x : { L"explorer.exe", L"ApplicationFrameHost.exe", L"TextInputHost.exe" }) if (!lstrcmpiW(exe.c_str(), x)) return TRUE;
     for (auto& a : v) if (!lstrcmpiW(a.exe.c_str(), exe.c_str())) return TRUE;
-    v.push_back({ exe, niceName(path, exe), title }); return v.size() < 40;
+    v.push_back({ exe, niceName(path, exe), title, path }); return v.size() < 40;
 }
 static HMENU appMenu(const std::vector<OpenApp>& apps, int base, Wait kind) {
     HMENU sub = CreatePopupMenu();
     for (size_t i = 0; i < apps.size(); i++) {
-        std::wstring s, raw = apps[i].name == apps[i].title ? apps[i].name : apps[i].name + L": " + apps[i].title;
-        for (wchar_t c : raw) { if (c == L'&') s += c; s += c == L'\t' ? L' ' : c; }
-        AppendMenuW(sub, MF_STRING | (g_wait == kind && !lstrcmpiW(apps[i].exe.c_str(), g_app.exe().c_str()) ? MF_CHECKED : 0), base + i, s.c_str());
+        HICON icon = nullptr; ExtractIconExW(apps[i].path.c_str(), 0, &icon, nullptr, 1);
+        bool on = g_wait == kind && !lstrcmpiW(apps[i].exe.c_str(), g_app.exe().c_str());
+        menuAdd(sub, base + (UINT)i, apps[i].name.c_str(), G_WINDOW, on, apps[i].name == apps[i].title ? L"" : apps[i].title.c_str(), nullptr, icon);
     }
-    if (apps.empty()) AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, T().noApps);
+    if (apps.empty()) menuAdd(sub, 0, T().noApps, G_NONE, false, L"", nullptr, nullptr, true);
     return sub;
 }
 static void fillStopMenu(HMENU m, std::vector<OpenApp>& apps) {
-    EnumWindows(collectApps, (LPARAM)&apps);
-    AppendMenuW(m, MF_STRING | (!g_minutes && !g_wait ? MF_CHECKED : 0), M_MANUAL, T().stopManual);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    for (int i = 0; i < 6; i++) AppendMenuW(m, MF_STRING | (!g_wait && g_minutes == DURATIONS[i] ? MF_CHECKED : 0), M_TIME + i, T().durations[i]);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (g_wait == DOWNLOADS ? MF_CHECKED : 0), M_DOWNLOADS, T().stopDownloads);
-    AppendMenuW(m, MF_STRING | (g_wait == AGENT ? MF_CHECKED : 0), M_AGENT, T().stopAgentMenu);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_QUIET, APP_FINISHES), T().stopQuietMenu);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_APP, APP_CLOSES), T().stopAppMenu);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING, M_CONNECT, T().connect);
+    const Strings& t = T(); EnumWindows(collectApps, (LPARAM)&apps);
+    HMENU times = CreatePopupMenu(); bool timed = !g_wait && g_minutes;
+    for (int i = 0; i < 6; i++) menuAdd(times, M_TIME + i, t.durations[i], G_CLOCK, timed && g_minutes == DURATIONS[i]);
+    menuAdd(m, M_MANUAL, t.stopManual, G_EYE, !g_minutes && !g_wait);
+    menuLine(m);
+    menuAdd(m, M_DOWNLOADS, t.stopDownloads, G_DOWNLOAD, g_wait == DOWNLOADS);
+    menuAdd(m, M_AGENT, t.stopAgent, G_AGENT, g_wait == AGENT, t.agentSub);
+    menuAdd(m, 0, t.stopQuietMenu, G_PULSE, g_wait == APP_FINISHES, t.quietSub, appMenu(apps, M_QUIET, APP_FINISHES));
+    menuAdd(m, 0, t.stopAppMenu, G_WINDOW, g_wait == APP_CLOSES, L"", appMenu(apps, M_APP, APP_CLOSES));
+    menuAdd(m, 0, t.stopTime, G_CLOCK, timed, L"", times);
+    menuLine(m);
+    menuAdd(m, M_CONNECT, t.connect, G_LINK);
 }
 static HMENU thenMenu() {
-    HMENU m = CreatePopupMenu();
-    for (int i = 0; i < 3; i++) AppendMenuW(m, MF_STRING | (g_then == i ? MF_CHECKED : 0), M_THEN + i, T().thenOptions[i]);
+    HMENU m = CreatePopupMenu(); const Glyph k[3] = { G_MOON, G_SLEEP, G_POWER };
+    for (int i = 0; i < 3; i++) menuAdd(m, M_THEN + i, T().thenOptions[i], k[i], g_then == i);
     return m;
 }
 static void copyText(const std::wstring& s) {
@@ -370,9 +375,9 @@ static void command(int c, const std::vector<OpenApp>& apps) {
     }
 }
 static int popup(HMENU m, POINT p, UINT flags) {
-    SetForegroundWindow(g_wnd);
+    SetForegroundWindow(g_wnd); menuPaintBack(m);
     int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | flags | (T().rtl ? TPM_LAYOUTRTL : 0), p.x, p.y, 0, g_wnd, nullptr);
-    PostMessageW(g_wnd, WM_NULL, 0, 0); DestroyMenu(m); return c;
+    PostMessageW(g_wnd, WM_NULL, 0, 0); DestroyMenu(m); menuClear(); return c;
 }
 static void rowMenu(Item row) {
     std::vector<OpenApp> apps; HMENU m;
@@ -382,14 +387,16 @@ static void rowMenu(Item row) {
 }
 static void trayMenu() {
     std::vector<OpenApp> apps; HMENU m = CreatePopupMenu(), s = CreatePopupMenu(); fillStopMenu(s, apps);
-    AppendMenuW(m, MF_STRING, M_TOGGLE, g_on ? T().mTurnOff : T().mTurnOn);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)s, T().stop);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)thenMenu(), T().then);
-    AppendMenuW(m, MF_STRING | (g_screen ? MF_CHECKED : 0), SCREEN, T().screen);
-    AppendMenuW(m, MF_STRING, LANG, T().otherLang);
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    if (!g_lastStop.empty()) AppendMenuW(m, MF_STRING, M_HISTORY, T().mHistory);
-    AppendMenuW(m, MF_STRING, M_OPEN, T().mOpen); AppendMenuW(m, MF_STRING, M_QUIT, T().mQuit);
+    const Strings& t = T();
+    menuAdd(m, M_TOGGLE, g_on ? t.mTurnOff : t.mTurnOn, g_on ? G_SLEEP : G_EYE);
+    menuAdd(m, 0, t.stop, G_CLOCK, false, stopValue().c_str(), s);
+    menuAdd(m, 0, t.then, G_MOON, false, t.thenOptions[g_then], thenMenu());
+    menuAdd(m, SCREEN, t.screen, G_SCREEN, g_screen);
+    menuLine(m);
+    menuAdd(m, LANG, t.otherLang, G_LANG);
+    if (!g_lastStop.empty()) menuAdd(m, M_HISTORY, t.mHistory, G_LIST);
+    menuAdd(m, M_OPEN, t.mOpen, G_EYE);
+    menuAdd(m, M_QUIT, t.mQuit, G_QUIT);
     POINT p; GetCursorPos(&p); command(popup(m, p, 0), apps);
 }
 static void act(Item i) {
@@ -486,6 +493,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if ((w == VK_SPACE || w == VK_RETURN) && !(l & (1 << 30))) act(g_focus);
         return 0;
     case WM_DPICHANGED: { RECT* r = (RECT*)l; POINT p = { r->left, r->top }; place(HIWORD(w), &p); return 0; }
+    case WM_MEASUREITEM: menuMeasure((MEASUREITEMSTRUCT*)l); return TRUE;
+    case WM_DRAWITEM: menuDraw((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_AGENT:
         if (!regGet(L"AgentSeen", 0)) regSet(L"AgentSeen", 1);
         g_agent.event(w != 0, l); if (IsWindowVisible(h)) refresh(); return 0;

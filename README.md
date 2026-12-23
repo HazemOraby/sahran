@@ -97,6 +97,7 @@ cmake --build build
 | `src/main.cpp` | Window, drawing, tray, menus |
 | `src/power.h` | Everything that talks to Windows power management |
 | `src/appwatch.h` | Works out when an app has closed or finished working |
+| `src/menu.h` | The dark menus |
 | `src/signals.h` | Download and AI agent signals |
 | `src/strings.h` | All text, in both languages |
 | `tests/lid_test.cpp` | Checks that the lid setting is always restored |
