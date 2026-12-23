@@ -27,7 +27,7 @@ enum { WM_TRAY = WM_APP + 1, T_TICK = 1, T_ANIM = 2 };
 enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_TIME = 100, M_APP = 200, M_QUIET = 300, M_THEN = 400 };
 enum Item { NONE, EYE, LANG, STOP, THEN, SCREEN, LID, BATTERY, AUTOSTART };
 static const int DURATIONS[6] = { 30, 60, 120, 240, 480, 720 };    // minutes
-static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60;      // seconds
+static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60, SLEPT = 30;      // seconds
 enum Wait { NO_APP, APP_CLOSES, APP_FINISHES };
 enum Then { LET_SLEEP, SLEEP_NOW, SHUT_DOWN };
 
@@ -41,6 +41,7 @@ static Item g_hot, g_down, g_focus = EYE;
 static std::vector<Item> g_rows;
 static ULONGLONG g_since; static int g_minutes;                    // g_minutes 0 = no time limit
 static Wait g_wait; static AppWatch g_app; static std::wstring g_appName;   // app we are waiting for
+static bool g_battArmed;                                            // charge has been above 20% since turning on
 static Then g_then;                                                 // never saved, so a shutdown is always a fresh choice
 static ULONGLONG g_countFrom; static std::wstring g_countWhy;        // countdown before sleep or shutdown; 0 = none
 static float g_eye, g_scale = 1; static UINT g_taskbarMsg;
@@ -215,7 +216,7 @@ static void apply() {
     else lidRestore();
 }
 static void setOn(bool on, const wchar_t* why = nullptr) {
-    endCountdown(); g_on = on; g_since = GetTickCount64();
+    endCountdown(); g_on = on; g_since = GetTickCount64(); g_battArmed = !batteryLow();
     if (!on) forgetApp();
     apply();
     BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
@@ -340,14 +341,23 @@ static void act(Item i) {
     case STOP: case THEN: rowMenu(i); break;
     case SCREEN: g_screen = !g_screen; regSet(L"KeepScreenOn", g_screen); apply(); tray(NIM_MODIFY); break;
     case LID: g_lid = !g_lid; regSet(L"LidClosed", g_lid); apply(); break;
-    case BATTERY: g_battStop = !g_battStop; regSet(L"StopOnLowBattery", g_battStop); break;
+    case BATTERY: g_battStop = !g_battStop; regSet(L"StopOnLowBattery", g_battStop); g_battArmed = true; break;
     case AUTOSTART: writeAutostart(!g_autostart); break;
     default: break;
     }
     refresh();
 }
 static void tick() {
-    bool b = onBattery(), changed = b != g_onBatt; g_onBatt = b;
+    static ULONGLONG last = 0; ULONGLONG now = GetTickCount64(); bool slept = last && now - last > SLEPT * 1000ull; last = now;
+    bool b = onBattery(), changed = b != g_onBatt, low = batteryLow(); g_onBatt = b; if (!low) g_battArmed = true;
+    // The PC was asleep anyway (power button, lid). That time must not count as "quiet", and nobody wants a PC that
+    // shuts down the moment they wake it: call off any countdown and let an expired timer simply stop.
+    if (g_on && slept) {
+        if (g_countFrom) cancelCountdown();
+        else if (g_wait) g_app = AppWatch(g_app.exe());
+        else if (g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) setOn(false, T().nTimeUp);
+    }
+    if (g_on && g_lid && lidPlanChanged()) { lidRestore(); apply(); }
     if (g_on) {
         if (g_wait) g_app.sample();
         if (g_countFrom) { if (!countLeft()) runThen(); }
@@ -355,7 +365,7 @@ static void tick() {
             wchar_t b[200]; wsprintfW(b, g_wait == APP_CLOSES ? T().nAppClosed : T().nAppDone, g_appName.c_str()); finish(b);
         }
         else if (g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) finish(T().nTimeUp);
-        else if (g_battStop && batteryLow()) setOn(false, T().nBattery);
+        else if (g_battStop && low && g_battArmed) setOn(false, T().nBattery);
     }
     if ((g_on || changed) && IsWindowVisible(g_wnd)) refresh();
 }

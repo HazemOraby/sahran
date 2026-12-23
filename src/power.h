@@ -75,6 +75,14 @@ static bool lidIgnore() {
     lidRestore(); return false;
 }
 
+// The user switched to another power plan, which has a lid setting of its own.
+static bool lidPlanChanged() {
+    GUID scheme, *act = nullptr; DWORD sz = sizeof scheme;
+    bool saved = RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"LidPlan", RRF_RT_REG_BINARY, nullptr, &scheme, &sz) == ERROR_SUCCESS && sz == sizeof scheme;
+    if (!saved || PowerGetActiveScheme(nullptr, &act) != ERROR_SUCCESS) return false;
+    bool other = !IsEqualGUID(*act, scheme); LocalFree(act); return other;
+}
+
 // ---- sleep and shut down now ----
 static bool allowPowerOff() {
     HANDLE t; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &t)) return false;

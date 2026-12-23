@@ -29,5 +29,6 @@ int main() {
     lid = 1; lidIgnore(); lid = 3; lidRestore(); check("a change made by the user meanwhile wins", lid == 3 && !saved());
     lid = 1; denyWrite = true; check("denied by policy reports failure", !lidIgnore() && lid == 1); denyWrite = false; lidRestore(); check("  and leaves nothing behind", !saved() && lid == 1);
     lid = 1; lidIgnore(); denyWrite = true; lidRestore(); check("failed restore keeps the record", saved()); denyWrite = false; lidRestore(); check("  so the next launch can finish it", lid == 1 && !saved());
+    lid = 1; lidIgnore(); check("same plan is not a change", !lidPlanChanged()); plan.Data1 = 9; check("switching plans is noticed", lidPlanChanged()); plan.Data1 = 1; lidRestore();
     printf(failed ? "%d failed\n" : "all passed\n", failed); return failed != 0;
 }
