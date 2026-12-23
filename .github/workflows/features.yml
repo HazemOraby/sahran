@@ -39,7 +39,7 @@ jobs:
           function Disp { ((Req) -split 'DISPLAY:|SYSTEM:|AWAYMODE:')[1] -match 'Sahran' }
           function Reg($n) { (Get-ItemProperty HKCU:\Software\Sahran -ErrorAction SilentlyContinue).$n }
           function Run0 { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).Sahran }
-          function Win { [U]::FindWindow('SahranWnd', $null) }
+          function Win { [U]::FindWindow('SahranWnd', 'Sahran') }
           function Click($x, $y) { $h = Win; $r = New-Object U+R; [void][U]::GetClientRect($h, [ref]$r); $k = $r.r / 360.0
             $l = [IntPtr](([int]($y * $k) -shl 16) -bor [int]($x * $k)); [void][U]::PostMessage($h, 0x201, [IntPtr]1, $l); Start-Sleep -m 200; [void][U]::PostMessage($h, 0x202, [IntPtr]0, $l); Start-Sleep 2 }
           function Start0($a) { if ($a) { Start-Process .\Sahran.exe $a } else { Start-Process .\Sahran.exe }; Start-Sleep 4 }
