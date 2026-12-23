@@ -17,7 +17,8 @@
 ## What it does
 
 - **One click.** The eye is open when your PC is being kept awake, closed when it isn't.
-- **Stops by itself.** After 30 minutes to 12 hours, or as soon as an app you pick closes.
+- **Stops by itself.** After 30 minutes to 12 hours, when an app you pick closes, or when it finishes working.
+- **Then sleeps or shuts down, if you like.** You get a 60-second countdown, and one click cancels it.
 - **Lets the screen turn off.** Only the PC stays awake, unless you ask for the screen too.
 - **Works with the lid closed.** Optional, for laptops on the charger.
 - **Looks after your battery.** Lets go at 20%, so a forgotten laptop can still sleep.
@@ -38,7 +39,9 @@ To remove it, turn off **Start with Windows**, quit from the tray, and delete th
 
 - **Closing the lid or pressing the power button** still puts the PC to sleep unless the lid option is on. That option works only while charging. Don't put a running laptop in a bag: it can overheat.
 - **On battery**, some newer laptops (those with Modern Standby) sleep a few minutes after the screen turns off, whatever apps ask for. Plug in, or keep the screen on.
-- **"When an app closes"** waits for the program to quit, not for a download inside it to finish.
+- **"When an app closes"** means its last window is gone, even if it stays running next to the clock.
+- **"When an app finishes working"** is an educated guess. Sahran watches how much processor, disk and network the app and everything it started are using, and calls it finished after 5 quiet minutes. The window shows what it sees ("Claude is working"). An app that is only waiting for a slow reply can look finished, so try it once before you pair it with a shutdown.
+- **Shutting down is never forced.** An app with unsaved work can hold it up and ask you first. The choice isn't remembered after you quit Sahran.
 - **Work computers** may have policies that override any of this.
 
 ## How it works
@@ -77,8 +80,10 @@ cmake --build build
 | --- | --- |
 | `src/main.cpp` | Window, drawing, tray, menus |
 | `src/power.h` | Everything that talks to Windows power management |
+| `src/appwatch.h` | Works out when an app has closed or finished working |
 | `src/strings.h` | All text, in both languages |
 | `tests/lid_test.cpp` | Checks that the lid setting is always restored |
+| `tests/watch_test.cpp` | Checks that working, idle, hidden and closed apps are told apart |
 
 ## Contributing
 

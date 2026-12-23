@@ -75,6 +75,23 @@ static bool lidIgnore() {
     lidRestore(); return false;
 }
 
+// ---- sleep and shut down now ----
+static bool allowPowerOff() {
+    HANDLE t; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &t)) return false;
+    TOKEN_PRIVILEGES p = {}; p.PrivilegeCount = 1; p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    bool ok = LookupPrivilegeValueW(nullptr, L"SeShutdownPrivilege", &p.Privileges[0].Luid) && AdjustTokenPrivileges(t, FALSE, &p, 0, nullptr, nullptr) && GetLastError() == ERROR_SUCCESS;
+    CloseHandle(t); return ok;
+}
+static bool sleepNow(HWND wnd) {
+    POWER_PLATFORM_INFORMATION i = {};
+    if (CallNtPowerInformation(PlatformInformation, nullptr, 0, &i, sizeof i) == 0 && i.AoAc) { DefWindowProcW(wnd, WM_SYSCOMMAND, SC_MONITORPOWER, 2); return true; }   // Modern Standby starts when the screen goes off
+    allowPowerOff(); return SetSuspendState(FALSE, FALSE, FALSE) != 0;
+}
+// Never forced: an app with unsaved work can still stop it and ask the user.
+static bool shutDown() {
+    return allowPowerOff() && ExitWindowsEx(EWX_SHUTDOWN | EWX_POWEROFF, SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_FLAG_PLANNED);
+}
+
 // ---- hardware ----
 static bool hasLid() {
 #ifdef DEMO_LAPTOP

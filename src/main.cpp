@@ -15,6 +15,7 @@
 using std::min; using std::max;
 #include <gdiplus.h>
 #include "power.h"
+#include "appwatch.h"
 #include "strings.h"
 using namespace Gdiplus;
 
@@ -23,9 +24,12 @@ static const wchar_t* CLS = L"SahranWnd";
 static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 enum { WM_TRAY = WM_APP + 1, T_TICK = 1, T_ANIM = 2 };
-enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_TIME = 100, M_APP = 200 };
-enum Item { NONE, EYE, LANG, STOP, SCREEN, LID, BATTERY, AUTOSTART };
+enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_TIME = 100, M_APP = 200, M_QUIET = 300, M_THEN = 400 };
+enum Item { NONE, EYE, LANG, STOP, THEN, SCREEN, LID, BATTERY, AUTOSTART };
 static const int DURATIONS[6] = { 30, 60, 120, 240, 480, 720 };    // minutes
+static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60;      // seconds
+enum Wait { NO_APP, APP_CLOSES, APP_FINISHES };
+enum Then { LET_SLEEP, SLEEP_NOW, SHUT_DOWN };
 
 // Layout, in 96-dpi units
 static const float W = 360, EX = 180, EY = 142, R = 84, ROWS_Y = 342, ROW_H = 44, PAD = 20;
@@ -36,7 +40,9 @@ static Lang g_lang;
 static Item g_hot, g_down, g_focus = EYE;
 static std::vector<Item> g_rows;
 static ULONGLONG g_since; static int g_minutes;                    // g_minutes 0 = no time limit
-static HANDLE g_app; static std::wstring g_appName;                // process we are waiting for
+static Wait g_wait; static AppWatch g_app; static std::wstring g_appName;   // app we are waiting for
+static Then g_then;                                                 // never saved, so a shutdown is always a fresh choice
+static ULONGLONG g_countFrom; static std::wstring g_countWhy;        // countdown before sleep or shutdown; 0 = none
 static float g_eye, g_scale = 1; static UINT g_taskbarMsg;
 static HICON g_icoOn, g_icoOff;
 
@@ -117,10 +123,11 @@ static RectF itemRect(Item i) {
 }
 static bool isSet(Item i) { return i == SCREEN ? g_screen : i == LID ? g_lid : i == BATTERY ? g_battStop : g_autostart; }
 static std::wstring stopValue() {
-    if (g_app) { wchar_t b[300]; wsprintfW(b, T().stopApp, g_appName.c_str()); return b; }
+    if (g_wait) { wchar_t b[300]; wsprintfW(b, g_wait == APP_CLOSES ? T().stopApp : T().stopQuiet, g_appName.c_str()); return b; }
     for (int i = 0; i < 6; i++) if (g_minutes == DURATIONS[i]) return T().durations[i];
     return T().stopManual;
 }
+static int countLeft() { return max(0, COUNTDOWN - (int)((GetTickCount64() - g_countFrom) / 1000)); }
 static ULONGLONG secondsOn() { return (GetTickCount64() - g_since) / 1000; }
 
 static void paint(HDC hdc, int cw, int ch) {
@@ -135,11 +142,18 @@ static void paint(HDC hdc, int cw, int ch) {
 
         drawEye(g, S(EX), S(EY), S(R + (g_down == EYE ? -4.f : g_hot == EYE ? 3.f : 0.f)), g_eye);
 
-        text(g, g_fail ? t.failed : g_on ? t.on : t.off, 24, true, INK, 10, 238, W - 20, 38, CENTER);
-        const wchar_t* hint = g_fail ? t.hintRetry : !g_on ? t.hintOff : g_onBatt ? t.hintBattery : t.hintOn;
+        wchar_t head[100]; lstrcpynW(head, g_fail ? t.failed : g_on ? t.on : t.off, 100);
+        if (g_countFrom) wsprintfW(head, g_then == SHUT_DOWN ? t.countShut : t.countSleep, countLeft());
+        text(g, head, 24, true, INK, 10, 238, W - 20, 38, CENTER);
+        const wchar_t* hint = g_countFrom ? t.hintCancel : g_fail ? t.hintRetry : !g_on ? t.hintOff : g_onBatt ? t.hintBattery : t.hintOn;
         if (g_on) {
-            int s = (int)secondsOn(); wchar_t b[64];
-            if (g_minutes && !g_app) { s = max(0, g_minutes * 60 - s); wsprintfW(b, t.timeLeft, s / 3600, s / 60 % 60, s % 60); }
+            int s = (int)secondsOn(); wchar_t b[200];
+            if (g_countFrom) lstrcpynW(b, g_countWhy.c_str(), 200);
+            else if (g_wait == APP_FINISHES) {
+                int q = g_app.quietSeconds();
+                if (q) wsprintfW(b, t.appQuiet, g_appName.c_str(), q / 60, q % 60); else wsprintfW(b, t.appWorking, g_appName.c_str());
+            }
+            else if (g_minutes) { s = max(0, g_minutes * 60 - s); wsprintfW(b, t.timeLeft, s / 3600, s / 60 % 60, s % 60); }
             else wsprintfW(b, L"%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
             text(g, b, 16, false, AMBER, 10, 274, W - 20, 24, CENTER);
         }
@@ -153,9 +167,10 @@ static void paint(HDC hdc, int cw, int ch) {
                 GraphicsState st = g.Save(); g.SetClip(&panel);
                 SolidBrush hb(HOT); g.FillRectangle(&hb, S(r.X), S(r.Y), S(r.Width), S(r.Height)); g.Restore(st);
             }
-            if (i == STOP) {
-                text(g, t.stop, 15, false, INK, mx(PAD + 14, 70), r.Y, 70, r.Height, START);
-                text(g, stopValue().c_str(), 15, false, AMBER, mx(PAD + 84, 204), r.Y, 204, r.Height, END);
+            if (i == STOP || i == THEN) {
+                bool idle = i == THEN && !g_wait && !g_minutes;          // nothing will trigger it yet
+                text(g, i == STOP ? t.stop : t.then, 15, false, INK, mx(PAD + 14, 70), r.Y, 70, r.Height, START);
+                text(g, i == STOP ? stopValue().c_str() : t.thenOptions[g_then], 15, false, idle ? DIM : AMBER, mx(PAD + 84, 204), r.Y, 204, r.Height, END);
                 float cx = mx(W - PAD - 24, 9) + 4.5f, cy = r.Y + r.Height / 2;
                 Pen c(DIM, S(1.8f)); c.SetStartCap(LineCapRound); c.SetEndCap(LineCapRound);
                 g.DrawLine(&c, S(cx - 4), S(cy - 1.5f), S(cx), S(cy + 2.5f)); g.DrawLine(&c, S(cx), S(cy + 2.5f), S(cx + 4), S(cy - 1.5f));
@@ -187,7 +202,11 @@ static void tray(DWORD msg, const wchar_t* balloon = nullptr) {
 }
 
 // ---------- actions ----------
-static void forgetApp() { if (g_app) CloseHandle(g_app); g_app = nullptr; g_appName.clear(); }
+static void forgetApp() { g_wait = NO_APP; g_app = AppWatch(); g_appName.clear(); }
+static void endCountdown() {
+    if (!g_countFrom) return;
+    g_countFrom = 0; SetWindowPos(g_wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
 
 static void apply() {
     g_fail = !keepAwake(g_on, g_screen);
@@ -196,7 +215,7 @@ static void apply() {
     else lidRestore();
 }
 static void setOn(bool on, const wchar_t* why = nullptr) {
-    g_on = on; g_since = GetTickCount64();
+    endCountdown(); g_on = on; g_since = GetTickCount64();
     if (!on) forgetApp();
     apply();
     BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
@@ -212,37 +231,67 @@ static void writeAutostart(bool on) {
 }
 static void showWnd() { ShowWindow(g_wnd, IsIconic(g_wnd) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(g_wnd); refresh(); }
 
+// The wait is over: stop, or give the user a minute to call off the sleep or shutdown.
+static void finish(const wchar_t* why) {
+    if (g_then == LET_SLEEP) { setOn(false, why); return; }
+    g_countWhy = why; g_countFrom = GetTickCount64(); showWnd(); MessageBeep(MB_ICONEXCLAMATION);
+    SetWindowPos(g_wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+}
+static void cancelCountdown() { endCountdown(); forgetApp(); g_minutes = 0; g_since = GetTickCount64(); refresh(); }   // stays on
+static void runThen() {
+    bool shut = g_then == SHUT_DOWN; g_minutes = 0; g_then = LET_SLEEP; setOn(false);
+    if (shut && shutDown()) return;
+    if (!sleepNow(g_wnd)) tray(NIM_MODIFY, T().nThenFailed);           // a refused shutdown falls back to sleep: nothing is lost
+}
+
 // ---------- menus ----------
-struct OpenApp { DWORD pid; std::wstring name, title; };
+struct OpenApp { std::wstring exe, name, title; };
+// The name people know it by ("Google Chrome"), from the program's own version info; else its file name.
+static std::wstring niceName(const std::wstring& path, const std::wstring& exe) {
+    DWORD n = GetFileVersionInfoSizeW(path.c_str(), nullptr); std::vector<BYTE> d(n); struct { WORD lang, page; }* tr; wchar_t* v; UINT len;
+    if (n && GetFileVersionInfoW(path.c_str(), 0, n, d.data()) && VerQueryValueW(d.data(), L"\\VarFileInfo\\Translation", (void**)&tr, &len) && len >= 4) {
+        wchar_t key[64]; wsprintfW(key, L"\\StringFileInfo\\%04x%04x\\FileDescription", tr->lang, tr->page);
+        if (VerQueryValueW(d.data(), key, (void**)&v, &len) && len > 1) { std::wstring s(v, wcsnlen(v, len)); if (!s.empty() && s.size() <= 28) return s; }
+    }
+    std::wstring s = exe.substr(0, exe.find_last_of(L'.')); if (s.size() > 28) s.resize(28);
+    return s;
+}
 static BOOL CALLBACK collectApps(HWND h, LPARAM l) {
     auto& v = *(std::vector<OpenApp>*)l; wchar_t title[80]; DWORD pid = 0; BOOL cloaked = FALSE;
-    if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) || !GetWindowTextW(h, title, 80)) return TRUE;
-    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked); if (cloaked) return TRUE;
+    if (!isAppWindow(h) || !GetWindowTextW(h, title, 80)) return TRUE;
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked); if (cloaked == 1) return TRUE;   // 2 = on another desktop, still open
     GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) return TRUE;
-    for (auto& a : v) if (a.pid == pid) return TRUE;
-    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid); if (!p) return TRUE;
-    wchar_t path[1024]; DWORD n = 1024; BOOL ok = QueryFullProcessImageNameW(p, 0, path, &n); CloseHandle(p); if (!ok) return TRUE;
-    std::wstring name(path, n); name = name.substr(name.find_last_of(L'\\') + 1);
-    size_t dot = name.find_last_of(L'.'); if (dot != std::wstring::npos) name.resize(dot);
-    // These host other windows and never close, so waiting for them would wait forever.
-    if (!lstrcmpiW(name.c_str(), L"explorer") || !lstrcmpiW(name.c_str(), L"ApplicationFrameHost") || !lstrcmpiW(name.c_str(), L"TextInputHost")) return TRUE;
-    if (name.size() > 40) name.resize(40);
-    v.push_back({ pid, name, title }); return v.size() < 40;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (!p) return TRUE;
+    wchar_t buf[1024]; DWORD n = 1024; BOOL ok = QueryFullProcessImageNameW(p, 0, buf, &n); CloseHandle(p); if (!ok) return TRUE;
+    std::wstring path(buf, n), exe = path.substr(path.find_last_of(L'\\') + 1);
+    // These host other programs' windows, so they say nothing about any one app.
+    for (const wchar_t* x : { L"explorer.exe", L"ApplicationFrameHost.exe", L"TextInputHost.exe" }) if (!lstrcmpiW(exe.c_str(), x)) return TRUE;
+    for (auto& a : v) if (!lstrcmpiW(a.exe.c_str(), exe.c_str())) return TRUE;
+    v.push_back({ exe, niceName(path, exe), title }); return v.size() < 40;
+}
+static HMENU appMenu(const std::vector<OpenApp>& apps, int base, Wait kind) {
+    HMENU sub = CreatePopupMenu();
+    for (size_t i = 0; i < apps.size(); i++) {
+        std::wstring s, raw = apps[i].name == apps[i].title ? apps[i].name : apps[i].name + L": " + apps[i].title;
+        for (wchar_t c : raw) { if (c == L'&') s += c; s += c == L'\t' ? L' ' : c; }
+        AppendMenuW(sub, MF_STRING | (g_wait == kind && !lstrcmpiW(apps[i].exe.c_str(), g_app.exe().c_str()) ? MF_CHECKED : 0), base + i, s.c_str());
+    }
+    if (apps.empty()) AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, T().noApps);
+    return sub;
 }
 static void fillStopMenu(HMENU m, std::vector<OpenApp>& apps) {
     EnumWindows(collectApps, (LPARAM)&apps);
-    AppendMenuW(m, MF_STRING | (!g_minutes && !g_app ? MF_CHECKED : 0), M_MANUAL, T().stopManual);
+    AppendMenuW(m, MF_STRING | (!g_minutes && !g_wait ? MF_CHECKED : 0), M_MANUAL, T().stopManual);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    for (int i = 0; i < 6; i++) AppendMenuW(m, MF_STRING | (!g_app && g_minutes == DURATIONS[i] ? MF_CHECKED : 0), M_TIME + i, T().durations[i]);
+    for (int i = 0; i < 6; i++) AppendMenuW(m, MF_STRING | (!g_wait && g_minutes == DURATIONS[i] ? MF_CHECKED : 0), M_TIME + i, T().durations[i]);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    HMENU sub = CreatePopupMenu(); DWORD cur = g_app ? GetProcessId(g_app) : 0;
-    for (size_t i = 0; i < apps.size(); i++) {
-        std::wstring s, raw = apps[i].name + L": " + apps[i].title;
-        for (wchar_t c : raw) { if (c == L'&') s += c; s += c == L'\t' ? L' ' : c; }
-        AppendMenuW(sub, MF_STRING | (apps[i].pid == cur ? MF_CHECKED : 0), M_APP + i, s.c_str());
-    }
-    if (apps.empty()) AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, T().noApps);
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T().stopAppMenu);
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_QUIET, APP_FINISHES), T().stopQuietMenu);
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_APP, APP_CLOSES), T().stopAppMenu);
+}
+static HMENU thenMenu() {
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < 3; i++) AppendMenuW(m, MF_STRING | (g_then == i ? MF_CHECKED : 0), M_THEN + i, T().thenOptions[i]);
+    return m;
 }
 static void act(Item i);
 static void command(int c, const std::vector<OpenApp>& apps) {
@@ -250,15 +299,15 @@ static void command(int c, const std::vector<OpenApp>& apps) {
     else if (c == M_OPEN) showWnd();
     else if (c == M_QUIT) DestroyWindow(g_wnd);
     else if (c > 0 && c < M_MANUAL) act((Item)c);
+    else if (c >= M_THEN) { endCountdown(); g_then = (Then)(c - M_THEN); refresh(); }
     else if (c >= M_MANUAL) {
-        // Choosing when to stop also starts it: the countdown begins now.
-        int minutes = c >= M_TIME && c < M_TIME + 6 ? DURATIONS[c - M_TIME] : 0; HANDLE p = nullptr; std::wstring name;
+        // Choosing when to stop also starts it: the wait begins now.
+        endCountdown(); forgetApp(); g_minutes = c >= M_TIME && c < M_TIME + 6 ? DURATIONS[c - M_TIME] : 0;
         if (c >= M_APP) {
-            const OpenApp& a = apps[c - M_APP]; name = a.name;
-            p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, a.pid); if (!p) return;
+            const OpenApp& a = apps[c - (c >= M_QUIET ? M_QUIET : M_APP)];
+            g_wait = c >= M_QUIET ? APP_FINISHES : APP_CLOSES; g_app = AppWatch(a.exe); g_appName = a.name; g_app.sample();
         }
-        forgetApp(); g_minutes = minutes; g_app = p; g_appName = name;
-        if (!g_on) setOn(true); else if (minutes) g_since = GetTickCount64();
+        if (!g_on) setOn(true); else if (g_minutes) g_since = GetTickCount64();
         refresh();
     }
 }
@@ -267,15 +316,17 @@ static int popup(HMENU m, POINT p, UINT flags) {
     int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | flags | (T().rtl ? TPM_LAYOUTRTL : 0), p.x, p.y, 0, g_wnd, nullptr);
     PostMessageW(g_wnd, WM_NULL, 0, 0); DestroyMenu(m); return c;
 }
-static void stopMenu() {
-    std::vector<OpenApp> apps; HMENU m = CreatePopupMenu(); fillStopMenu(m, apps);
-    RectF r = itemRect(STOP); POINT p = { (LONG)S(T().rtl ? r.X : r.X + r.Width), (LONG)S(r.Y + r.Height) }; ClientToScreen(g_wnd, &p);
+static void rowMenu(Item row) {
+    std::vector<OpenApp> apps; HMENU m;
+    if (row == STOP) { m = CreatePopupMenu(); fillStopMenu(m, apps); } else m = thenMenu();
+    RectF r = itemRect(row); POINT p = { (LONG)S(T().rtl ? r.X : r.X + r.Width), (LONG)S(r.Y + r.Height) }; ClientToScreen(g_wnd, &p);
     command(popup(m, p, T().rtl ? TPM_LEFTALIGN : TPM_RIGHTALIGN), apps);
 }
 static void trayMenu() {
     std::vector<OpenApp> apps; HMENU m = CreatePopupMenu(), s = CreatePopupMenu(); fillStopMenu(s, apps);
     AppendMenuW(m, MF_STRING, M_TOGGLE, g_on ? T().mTurnOff : T().mTurnOn);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)s, T().stop);
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)thenMenu(), T().then);
     AppendMenuW(m, MF_STRING | (g_screen ? MF_CHECKED : 0), SCREEN, T().screen);
     AppendMenuW(m, MF_STRING, LANG, T().otherLang);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -284,9 +335,9 @@ static void trayMenu() {
 }
 static void act(Item i) {
     switch (i) {
-    case EYE: setOn(!g_on); break;
+    case EYE: if (g_countFrom) cancelCountdown(); else setOn(!g_on); break;
     case LANG: g_lang = g_lang == EN ? AR : EN; regSet(L"Language", g_lang); tray(NIM_MODIFY); g_hot = NONE; break;
-    case STOP: stopMenu(); break;
+    case STOP: case THEN: rowMenu(i); break;
     case SCREEN: g_screen = !g_screen; regSet(L"KeepScreenOn", g_screen); apply(); tray(NIM_MODIFY); break;
     case LID: g_lid = !g_lid; regSet(L"LidClosed", g_lid); apply(); break;
     case BATTERY: g_battStop = !g_battStop; regSet(L"StopOnLowBattery", g_battStop); break;
@@ -298,8 +349,12 @@ static void act(Item i) {
 static void tick() {
     bool b = onBattery(), changed = b != g_onBatt; g_onBatt = b;
     if (g_on) {
-        if (g_app && WaitForSingleObject(g_app, 0) == WAIT_OBJECT_0) setOn(false, T().nAppClosed);
-        else if (!g_app && g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) setOn(false, T().nTimeUp);
+        if (g_wait) g_app.sample();
+        if (g_countFrom) { if (!countLeft()) runThen(); }
+        else if (g_wait && (g_wait == APP_CLOSES ? g_app.closedSeconds() >= CLOSED_NEED : g_app.quietSeconds() >= QUIET_NEED || !g_app.running())) {
+            wchar_t b[200]; wsprintfW(b, g_wait == APP_CLOSES ? T().nAppClosed : T().nAppDone, g_appName.c_str()); finish(b);
+        }
+        else if (g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) finish(T().nTimeUp);
         else if (g_battStop && batteryLow()) setOn(false, T().nBattery);
     }
     if ((g_on || changed) && IsWindowVisible(g_wnd)) refresh();
@@ -355,6 +410,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DPICHANGED: { RECT* r = (RECT*)l; POINT p = { r->left, r->top }; place(HIWORD(w), &p); return 0; }
     case WM_TRAY: if (l == WM_LBUTTONUP) showWnd(); else if (l == WM_RBUTTONUP) trayMenu(); return 0;
     case WM_CLOSE:
+        if (g_countFrom) cancelCountdown();
         if (!g_on) { DestroyWindow(h); return 0; }
         ShowWindow(h, SW_HIDE);
         if (!g_toldTray) { g_toldTray = true; tray(NIM_MODIFY, T().nHidden); }
@@ -382,7 +438,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     if (g_lang < 0 || g_lang >= LANG_COUNT) g_lang = EN;
     g_screen = regGet(L"KeepScreenOn", 0) != 0; g_lid = hasLid() && regGet(L"LidClosed", 0); g_battStop = regGet(L"StopOnLowBattery", 1) != 0;
     g_autostart = readAutostart(); if (g_autostart) writeAutostart(true);    // keeps the path right if the exe was moved
-    g_rows = { STOP, SCREEN }; if (hasLid()) g_rows.push_back(LID); if (hasBattery()) g_rows.push_back(BATTERY); g_rows.push_back(AUTOSTART);
+    g_rows = { STOP, THEN, SCREEN }; if (hasLid()) g_rows.push_back(LID); if (hasBattery()) g_rows.push_back(BATTERY); g_rows.push_back(AUTOSTART);
 
     WNDCLASSEXW wc = { sizeof wc }; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = CLS;
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));

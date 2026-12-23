@@ -36,6 +36,11 @@ jobs:
         run: |
           .\lid_test.exe
           exit $LASTEXITCODE
+      - name: Working, idle, hidden and closed apps are told apart
+        shell: pwsh
+        run: |
+          .\watch_test.exe
+          exit $LASTEXITCODE
       - name: Windows reports the power request, then its release
         shell: pwsh
         run: |

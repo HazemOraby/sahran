@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Sahran VERSION 1.0.1 LANGUAGES C CXX RC)
+project(Sahran VERSION 1.1.0 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ target_link_libraries(Sahran PRIVATE shell32 gdi32 advapi32)
 # System32 only. Otherwise a fake copy sitting next to Sahran.exe would be loaded in their place.
 # If you call a new function from one of them, add its name to the matching file in res/delay.
 find_program(DLLTOOL NAMES x86_64-w64-mingw32-dlltool dlltool REQUIRED)
-foreach(dll gdiplus dwmapi powrprof usp10)
+foreach(dll gdiplus dwmapi powrprof usp10 version)
   set(def ${CMAKE_SOURCE_DIR}/res/delay/${dll}.def)
   set(lib ${CMAKE_BINARY_DIR}/lib${dll}_delay.a)
   add_custom_command(OUTPUT ${lib} COMMAND ${DLLTOOL} -m i386:x86-64 -d ${def} -D ${dll}.dll -y ${lib} DEPENDS ${def})
@@ -32,7 +32,7 @@ foreach(dll gdiplus dwmapi powrprof usp10)
 endforeach()
 target_link_libraries(Sahran PRIVATE delayimp)
 
-foreach(t lid_test lid_real)
+foreach(t lid_test lid_real watch_test)
   add_executable(${t} tests/${t}.cpp)
   target_link_options(${t} PRIVATE -static)
   target_link_libraries(${t} PRIVATE powrprof advapi32)

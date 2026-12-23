@@ -1,7 +1,9 @@
 LIBRARY powrprof.dll
 EXPORTS
+  CallNtPowerInformation
   GetPwrCapabilities
   PowerGetActiveScheme
   PowerReadACValueIndex
   PowerSetActiveScheme
   PowerWriteACValueIndex
+  SetSuspendState
