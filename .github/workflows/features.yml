@@ -1,0 +1,75 @@
+name: features
+# Uses the real program on real Windows the way a person would: clicks its window and checks what Windows says.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  use-it:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -B build -G "MinGW Makefiles"
+          cmake --build build
+          exit $LASTEXITCODE
+      - name: Use every feature
+        shell: pwsh
+        run: |
+          Set-Location build
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class U {
+            [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32")] public static extern IntPtr PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("user32")] public static extern bool GetClientRect(IntPtr h, out R r);
+            [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
+            public struct R { public int l, t, r, b; }
+          }
+          '@
+          $script:bad = 0
+          function Check($what, $ok) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:bad++ } }
+          function Req { powercfg /requests | Out-String }
+          function Sys { ((Req) -split 'DISPLAY:|SYSTEM:|AWAYMODE:')[2] -match 'Sahran' }
+          function Disp { ((Req) -split 'DISPLAY:|SYSTEM:|AWAYMODE:')[1] -match 'Sahran' }
+          function Reg($n) { (Get-ItemProperty HKCU:\Software\Sahran -ErrorAction SilentlyContinue).$n }
+          function Run0 { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).Sahran }
+          function Win { [U]::FindWindow('SahranWnd', $null) }
+          function Click($x, $y) { $h = Win; $r = New-Object U+R; [void][U]::GetClientRect($h, [ref]$r); $k = $r.r / 360.0
+            $l = [IntPtr](([int]($y * $k) -shl 16) -bor [int]($x * $k)); [void][U]::PostMessage($h, 0x201, [IntPtr]1, $l); Start-Sleep -m 200; [void][U]::PostMessage($h, 0x202, [IntPtr]0, $l); Start-Sleep 2 }
+          function Start0($a) { if ($a) { Start-Process .\Sahran.exe $a } else { Start-Process .\Sahran.exe }; Start-Sleep 4 }
+          function Quit { Get-Process Sahran -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+
+          Start0
+          Check 'opening it keeps the PC awake' (Sys)
+          Check 'the screen may still turn off' (-not (Disp))
+          Click 180 142; Check 'clicking the eye lets it sleep' (-not (Sys))
+          Click 180 142; Check 'clicking again keeps it awake' (Sys)
+          # rows: stop 364, then 408, screen 452, and on a PC without lid or battery, autostart 496
+          Click 180 452; Check 'keep the screen on' ((Disp) -and (Reg KeepScreenOn) -eq 1)
+          Click 180 452; Check 'and off again' (-not (Disp))
+          Click 180 496; Check 'open with Windows is registered' ((Run0) -like '*Sahran.exe" --tray')
+          Click 180 496; Check 'and removed' (-not (Run0))
+          $was = Reg Language; Click 308 29; $now = Reg Language; Check 'switch language to Arabic' ($now -eq 1)
+          Click 52 29; Check 'and back to English' ((Reg Language) -eq 0)
+          [void][U]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 2
+          Check 'X hides it and it keeps working' ((Win) -ne 0 -and -not [U]::IsWindowVisible((Win)) -and (Sys))
+          Start0; Check 'opening it again shows the same one' ([U]::IsWindowVisible((Win)) -and @(Get-Process Sahran).Count -eq 1)
+          Click 180 142; [void][U]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 5; Check 'X quits it when it is off' (-not (Get-Process Sahran -ErrorAction SilentlyContinue))
+          Start0 '--tray'; Check 'with Windows it starts hidden and off' ((Win) -ne 0 -and -not [U]::IsWindowVisible((Win)) -and -not (Sys)); Quit
+
+          Start0 '--minutes 1'; Start-Sleep 40; $a = Sys; Start-Sleep 25; Check 'stops after a set time' ($a -and -not (Sys))
+          Check 'the history says why' ((Get-Content "$env:LOCALAPPDATA\Sahran\history.txt" -Raw) -match 'Time is up'); Quit
+
+          Start-Process .\guard.exe; Start-Sleep 2
+          Start0 '--minutes 1 --then shutdown'; Start-Sleep 70; Check 'counts down before shutting down' ((Sys) -and -not (Test-Path SHUTDOWN_WAS_ASKED.txt))
+          Click 180 142; Start-Sleep 65; Check 'the eye cancels the shutdown and it stays on' ((Sys) -and -not (Test-Path SHUTDOWN_WAS_ASKED.txt)); Quit
+          "$script:bad failed so far"
+          Start0 '--minutes 1 --then shutdown'; Start-Sleep 135
+          Check 'then asks Windows to shut down, and an app with unsaved work can refuse' (Test-Path SHUTDOWN_WAS_ASKED.txt)
+          "$script:bad failed"; exit $script:bad

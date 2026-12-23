@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Sahran VERSION 1.2.2 LANGUAGES C CXX RC)
+project(Sahran VERSION 1.2.3 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,7 @@ foreach(dll gdiplus dwmapi powrprof usp10 version)
 endforeach()
 target_link_libraries(Sahran PRIVATE delayimp)
 
-foreach(t lid_test lid_real watch_test)
+foreach(t lid_test lid_real watch_test guard)
   add_executable(${t} tests/${t}.cpp)
   target_link_options(${t} PRIVATE -static)
   target_link_libraries(${t} PRIVATE powrprof advapi32)

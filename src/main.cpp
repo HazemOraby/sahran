@@ -527,6 +527,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     if (startWait) { startApp = wcsstr(cmd, startWait == APP_CLOSES ? L"--when-closed " : L"--when-finished "); startApp = startApp.substr(startApp.find(L' ') + 1); startApp = startApp.substr(0, startApp.find(L' ')); }
     if (wcsstr(cmd, L"--when-downloads-finish")) startWait = DOWNLOADS;
     if (wcsstr(cmd, L"--when-agent-finishes")) startWait = AGENT;
+    if (const wchar_t* p = wcsstr(cmd, L"--minutes ")) g_minutes = max(0, min(720, _wtoi(p + 10)));
+    g_then = wcsstr(cmd, L"--then sleep") ? SLEEP_NOW : wcsstr(cmd, L"--then shutdown") ? SHUT_DOWN : LET_SLEEP;
     bool startHidden = wcsstr(cmd, L"--tray") != nullptr;
     CreateMutexW(nullptr, FALSE, L"Local\\SahranSingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {                  // already running: bring it forward
