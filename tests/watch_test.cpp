@@ -4,6 +4,7 @@ using std::min;
 #include "../src/appwatch.h"
 #include "../src/signals.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static int failed = 0;
@@ -49,7 +50,14 @@ static DWORD hook(const char* json) {
     CloseHandle(r); WriteFile(w, json, lstrlenA(json), &n, nullptr); CloseHandle(w);
     WaitForSingleObject(pi.hProcess, 10000); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return code;
 }
+// watch_test probe claude.exe 60: what does this app use, second by second?
+static int probe(const char* exe, int secs) {
+    AppWatch w(std::wstring(exe, exe + strlen(exe)));
+    for (int i = 0; i <= secs; i++) { w.sample(); if (i % 10 == 0) { printf("%3d s  running=%d  cpu=%.1f%%  io=%.0f KB/s  quiet=%d s  no window=%d s\n", i, w.running(), w.cpu() * 100, w.io() / 1024, w.quietSeconds(), w.closedSeconds()); fflush(stdout); } Sleep(1000); }
+    return 0;
+}
 int main(int argc, char** argv) {
+    if (argc > 3 && !strcmp(argv[1], "probe")) return probe(argv[2], atoi(argv[3]));
     if (argc > 1 && !strcmp(argv[1], "session")) { HookInput i = readHookInput(); return (int)(i.session ^ (i.background ? 0x40000000 : 0)); }
     if (argc > 1 && !strcmp(argv[1], "app")) return app();
     downloads();

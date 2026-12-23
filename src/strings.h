@@ -11,7 +11,7 @@ struct Strings {
     const wchar_t *countSleep, *countShut;          // wsprintf: seconds left
     const wchar_t *timeLeft;                        // wsprintf: h, m, s
     const wchar_t *stop, *stopManual, *stopApp, *stopQuiet;   // the last two: wsprintf with the app name
-    const wchar_t *appWorking, *appQuiet;           // wsprintf: app name; app name, minutes, seconds
+    const wchar_t *appWorking, *appChecking, *appOpen, *appQuiet;           // wsprintf: app name; app name, minutes, seconds
     const wchar_t *stopDownloads, *stopAgent, *agentSub, *quietSub, *stopTime, *connect, *connectHelp;
     const wchar_t *downloadsLeft, *downloadsDone, *downloadsNone;   // the first: wsprintf with a count
     const wchar_t *agentWorking, *agentDone, *agentNone;            // wsprintf: count; seconds to wait
@@ -34,7 +34,7 @@ static const Strings STR[LANG_COUNT] = {
     L"Sleeping in %d", L"Shutting down in %d",
     L"%02d:%02d:%02d left",
     L"Stop", L"When I turn it off", L"When %s closes", L"When %s finishes",
-    L"%s is working", L"%s has been quiet for %d:%02d",
+    L"%s is working", L"Checking what %s is doing...", L"Waiting for %s to close", L"%s has been quiet for %d:%02d",
     L"When downloads finish", L"When an AI agent finishes", L"Claude Code, Codex and others", L"Quiet for 5 minutes", L"After a set time", L"Connect Claude Code or Codex...",
     L"A setup request has been copied.\n\n1. Open Claude Code or Codex and paste it (Ctrl+V).\n2. Let the agent add the setting, and approve it if asked.\n\nYou only do this once for each. After that, Sahran knows when the agent starts and finishes.",
     L"Downloads left: %d", L"Downloads finished", L"Waiting for a download to start",
@@ -57,7 +57,7 @@ static const Strings STR[LANG_COUNT] = {
     L"هينام بعد %d ثانية", L"هيقفل بعد %d ثانية",
     L"باقي %02d:%02d:%02d",
     L"يقف", L"لما أوقفه بنفسي", L"لما %s يقفل", L"لما %s يخلّص",
-    L"%s شغال دلوقتي", L"%s هادي بقاله %d:%02d",
+    L"%s شغال دلوقتي", L"بشوف %s بيعمل إيه...", L"مستني %s يقفل", L"%s هادي بقاله %d:%02d",
     L"لما التحميلات تخلص", L"لما الإيجنت يخلّص", L"Claude Code وCodex وغيرهم", L"هادي بقاله 5 دقايق", L"بعد وقت معين", L"وصّل Claude Code أو Codex...",
     L"نسختلك رسالة جاهزة.\n\n1. افتح Claude Code أو Codex والصقها (Ctrl+V).\n2. سيب الإيجنت يضيف الإعداد، ووافق لو سألك.\n\nبتعملها مرة واحدة بس لكل واحد. بعدها سهران هيعرف الإيجنت بدأ إمتى وخلّص إمتى.",
     L"فاضل %d تحميل", L"التحميلات خلصت", L"مستني تحميل يبدأ",

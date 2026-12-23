@@ -16,7 +16,7 @@ class AppWatch {
     struct Use { ULONGLONG cpu, io; };
     std::wstring exe_;                              // file name, such as claude.exe
     std::map<DWORD, Use> last_;
-    ULONGLONG lastAt_ = 0, quietSince_ = 0, goneSince_ = 0;
+    ULONGLONG firstAt_ = 0, lastAt_ = 0, quietSince_ = 0, goneSince_ = 0;
     double cpu_ = 1, io_ = 1e6, settle_ = 20;       // running averages; they start high, so an app is "working" until shown otherwise
     std::set<DWORD> own_, family_;
 
@@ -68,11 +68,14 @@ public:
             double dt = (now - lastAt_) / 1000.0, k = dt / (dt + settle_);
             cpu_ += (cpu / dt - cpu_) * k; io_ += (io / dt - io_) * k;
         }
-        last_.swap(cur); lastAt_ = now;
+        last_.swap(cur); lastAt_ = now; if (!firstAt_) firstAt_ = now;
         if (cpu_ > QUIET_CPU || io_ > QUIET_IO) quietSince_ = 0; else if (!quietSince_) quietSince_ = now;
         std::pair<std::set<DWORD>*, bool> w(&own_, false); EnumWindows(anyWindow, (LPARAM)&w);
         if (w.second) goneSince_ = 0; else if (!goneSince_) goneSince_ = now;
     }
+    bool settled() const { return firstAt_ && GetTickCount64() - firstAt_ > 5000 + (ULONGLONG)(settle_ * 3000); }   // before this it is too early to say
+    double cpu() const { return cpu_; }
+    double io() const { return io_; }
     bool running() const { return !own_.empty(); }
     int quietSeconds() const { return quietSince_ ? (int)((GetTickCount64() - quietSince_) / 1000) : 0; }
     int closedSeconds() const { return goneSince_ ? (int)((GetTickCount64() - goneSince_) / 1000) : 0; }   // no window left, even if it still runs hidden

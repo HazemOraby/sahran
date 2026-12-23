@@ -1,0 +1,52 @@
+name: claude-desktop
+# Tries the real Claude desktop app, which hides next to the clock when its window is closed. Run by hand or on dev.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -B build -G "MinGW Makefiles"
+          cmake --build build
+          exit $LASTEXITCODE
+      - name: Install Claude
+        shell: pwsh
+        run: |
+          winget install --id Anthropic.Claude -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { choco install claude -y --no-progress }
+          Start-Sleep 15
+          Get-StartApps | Where-Object Name -like '*Claude*' | Format-List
+          Get-Process | Where-Object Name -like '*claude*' | Format-Table Name, Id, MainWindowTitle, Path
+          exit 0
+      - name: Close its window and see what Sahran makes of it
+        shell: pwsh
+        run: |
+          if (-not (Get-Process claude -ErrorAction SilentlyContinue)) {
+            $a = Get-StartApps | Where-Object Name -eq 'Claude' | Select-Object -First 1
+            if ($a) { Start-Process "shell:AppsFolder\$($a.AppID)" }
+          }
+          Start-Sleep 30
+          Get-Process claude -ErrorAction SilentlyContinue | Format-Table Name, Id, MainWindowTitle, Path
+          if (-not (Get-Process claude -ErrorAction SilentlyContinue)) { 'Claude did not start here'; exit 1 }
+          'open, nobody signed in:'
+          .\build\watch_test.exe probe claude.exe 120
+          $s = Start-Process .\build\Sahran.exe '--when-closed claude.exe' -PassThru
+          Start-Sleep 12
+          'held while open: ' + ((powercfg /requests | Out-String) -match 'Sahran')
+          Get-Process claude | Where-Object MainWindowHandle -ne 0 | ForEach-Object { $_.CloseMainWindow() }
+          Start-Sleep 12
+          'claude still running: ' + [bool](Get-Process claude -ErrorAction SilentlyContinue)
+          'let go after closing: ' + ((powercfg /requests | Out-String) -notmatch 'Sahran')
+          Get-Content "$env:LOCALAPPDATA\Sahran\history.txt" -ErrorAction SilentlyContinue
+          'window closed:'
+          .\build\watch_test.exe probe claude.exe 120
+          exit 0

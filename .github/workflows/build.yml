@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ["v*"]
   pull_request:
 
@@ -41,6 +41,23 @@ jobs:
         run: |
           .\watch_test.exe
           exit $LASTEXITCODE
+      - name: The whole program lets go when the app it waits for hides in the tray
+        shell: pwsh
+        run: |
+          Copy-Item watch_test.exe watched_app.exe
+          $w = Start-Process .\watched_app.exe app -PassThru
+          Start-Sleep 2
+          $s = Start-Process .\Sahran.exe '--when-closed watched_app.exe' -PassThru
+          Start-Sleep 25
+          if ((powercfg /requests | Out-String) -notmatch 'Sahran') { throw 'Sahran let go while the app was still open' }
+          Start-Sleep 28
+          $still = -not $w.HasExited
+          $let = (powercfg /requests | Out-String) -notmatch 'Sahran'
+          "app still running in the background: $still, Sahran let go: $let"
+          Get-Content "$env:LOCALAPPDATA\Sahran\history.txt"
+          Stop-Process $s, $w -Force -ErrorAction SilentlyContinue
+          if (-not ($still -and $let)) { throw 'Closing to the tray was not noticed' }
+          exit 0
       - name: Windows reports the power request, then its release
         shell: pwsh
         run: |

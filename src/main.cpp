@@ -160,8 +160,10 @@ static void paint(HDC hdc, int cw, int ch) {
             if (g_countFrom) lstrcpynW(b, g_countWhy.c_str(), 200);
             else if (g_wait == APP_FINISHES) {
                 int q = g_app.quietSeconds();
-                if (q) wsprintfW(b, t.appQuiet, g_appName.c_str(), q / 60, q % 60); else wsprintfW(b, t.appWorking, g_appName.c_str());
+                if (q) wsprintfW(b, t.appQuiet, g_appName.c_str(), q / 60, q % 60);
+                else wsprintfW(b, !g_app.settled() ? t.appChecking : t.appWorking, g_appName.c_str());
             }
+            else if (g_wait == APP_CLOSES) wsprintfW(b, t.appOpen, g_appName.c_str());
             else if (g_wait == DOWNLOADS) {
                 if (g_downloads.left()) wsprintfW(b, t.downloadsLeft, g_downloads.left()); else lstrcpynW(b, g_downloads.seen() ? t.downloadsDone : t.downloadsNone, 200);
             }
@@ -520,6 +522,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE); if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, "{}\n", 3, &n, nullptr);
         return 0;
     }
+    // Sahran.exe --when-closed notepad.exe, or --when-finished blender.exe
+    Wait startWait = wcsstr(cmd, L"--when-closed ") ? APP_CLOSES : wcsstr(cmd, L"--when-finished ") ? APP_FINISHES : NO_WAIT; std::wstring startApp;
+    if (startWait) { startApp = wcsstr(cmd, startWait == APP_CLOSES ? L"--when-closed " : L"--when-finished "); startApp = startApp.substr(startApp.find(L' ') + 1); startApp = startApp.substr(0, startApp.find(L' ')); }
     bool startHidden = wcsstr(cmd, L"--tray") != nullptr;
     CreateMutexW(nullptr, FALSE, L"Local\\SahranSingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {                  // already running: bring it forward
@@ -549,6 +554,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     UINT dpi = GetDpiForWindow(g_wnd); place(dpi ? dpi : 96, nullptr);
     BOOL dark = TRUE; DwmSetWindowAttribute(g_wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     tray(NIM_ADD); setOn(!startHidden);                            // opening it switches it on; starting with Windows does not
+    if (startWait && !startApp.empty()) { g_wait = startWait; g_app = AppWatch(startApp); g_appName = startApp.substr(0, std::min<size_t>(28, startApp.find_last_of(L'.'))); g_app.sample(); }
     SetTimer(g_wnd, T_TICK, 1000, nullptr);
     if (!startHidden) { ShowWindow(g_wnd, SW_SHOWNORMAL); SetForegroundWindow(g_wnd); }
 
