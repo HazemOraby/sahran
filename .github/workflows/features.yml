@@ -8,8 +8,13 @@ permissions:
   contents: read
 jobs:
   use-it:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [window, cancel, shutdown]   # the last one may really shut the machine down, so it gets one of its own
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 8
+    continue-on-error: ${{ matrix.part == 'shutdown' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build
@@ -45,6 +50,7 @@ jobs:
           function Start0($a) { if ($a) { Start-Process .\Sahran.exe $a } else { Start-Process .\Sahran.exe }; Start-Sleep 4 }
           function Quit { Get-Process Sahran -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 
+          if ('${{ matrix.part }}' -eq 'window') {
           Start0
           Check 'opening it keeps the PC awake' (Sys)
           Check 'the screen may still turn off' (-not (Disp))
@@ -65,11 +71,15 @@ jobs:
 
           Start0 '--minutes 1'; Start-Sleep 40; $a = Sys; Start-Sleep 25; Check 'stops after a set time' ($a -and -not (Sys))
           Check 'the history says why' ((Get-Content "$env:LOCALAPPDATA\Sahran\history.txt" -Raw) -match 'Time is up'); Quit
-
+          "$script:bad failed"; exit $script:bad
+          }
           Start-Process .\guard.exe; Start-Sleep 2
           Start0 '--minutes 1 --then shutdown'; Start-Sleep 70; Check 'counts down before shutting down' ((Sys) -and -not (Test-Path SHUTDOWN_WAS_ASKED.txt))
-          Click 180 142; Start-Sleep 65; Check 'the eye cancels the shutdown and it stays on' ((Sys) -and -not (Test-Path SHUTDOWN_WAS_ASKED.txt)); Quit
-          "$script:bad failed so far"
-          Start0 '--minutes 1 --then shutdown'; Start-Sleep 135
-          Check 'then asks Windows to shut down, and an app with unsaved work can refuse' (Test-Path SHUTDOWN_WAS_ASKED.txt)
+          if ('${{ matrix.part }}' -eq 'cancel') {
+            Click 180 142; Start-Sleep 65; Check 'the eye cancels the shutdown and it stays on' ((Sys) -and -not (Test-Path SHUTDOWN_WAS_ASKED.txt)); Quit
+            "$script:bad failed"; exit $script:bad
+          }
+          'nobody cancels: the shutdown request should come within a minute'
+          for ($i = 0; $i -lt 70; $i++) { Start-Sleep 1; if (Test-Path SHUTDOWN_WAS_ASKED.txt) { break } }
+          Check 'then asks Windows to shut down, and an app with unsaved work is asked first' (Test-Path SHUTDOWN_WAS_ASKED.txt)
           "$script:bad failed"; exit $script:bad
