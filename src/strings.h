@@ -12,6 +12,10 @@ struct Strings {
     const wchar_t *timeLeft;                        // wsprintf: h, m, s
     const wchar_t *stop, *stopManual, *stopApp, *stopQuiet;   // the last two: wsprintf with the app name
     const wchar_t *appWorking, *appQuiet;           // wsprintf: app name; app name, minutes, seconds
+    const wchar_t *stopDownloads, *stopAgent, *stopAgentMenu, *connect, *connectHelp;
+    const wchar_t *downloadsLeft, *downloadsDone, *downloadsNone;   // the first: wsprintf with a count
+    const wchar_t *agentWorking, *agentDone, *agentNone;            // wsprintf: count; seconds to wait
+    const wchar_t *last, *mHistory, *nDownloads, *nAgent;
     const wchar_t *then, *thenOptions[3];           // same order as Then in main.cpp
     const wchar_t *stopAppMenu, *stopQuietMenu, *noApps;
     const wchar_t *durations[6];                    // same order as DURATIONS in main.cpp
@@ -31,10 +35,15 @@ static const Strings STR[LANG_COUNT] = {
     L"%02d:%02d:%02d left",
     L"Stop", L"When I turn it off", L"When %s closes", L"When %s finishes",
     L"%s is working", L"%s has been quiet for %d:%02d",
+    L"When downloads finish", L"When an AI agent finishes", L"When an AI agent finishes (Claude Code, Codex)", L"Connect Claude Code or Codex...",
+    L"A setup request has been copied.\n\n1. Open Claude Code or Codex and paste it (Ctrl+V).\n2. Let the agent add the setting, and approve it if asked.\n\nYou only do this once for each. After that, Sahran knows when the agent starts and finishes.",
+    L"Downloads left: %d", L"Downloads finished", L"Waiting for a download to start",
+    L"Agents working: %d", L"Agent finished. Waiting %d s in case it goes on", L"Waiting to hear from an agent",
+    L"Last stop", L"History", L"Downloads finished", L"Agent finished",
     L"Then", { L"Let the PC sleep", L"Sleep right away", L"Shut down" },
     L"When an app closes", L"When an app finishes working (quiet for 5 min)", L"No open apps found",
     { L"After 30 minutes", L"After 1 hour", L"After 2 hours", L"After 4 hours", L"After 8 hours", L"After 12 hours" },
-    L"Keep the screen on too", L"Stay on with lid closed (charging)", L"Stop at 20% battery", L"Start with Windows",
+    L"Keep the screen on too", L"Stay on with lid closed (charging)", L"Stop at 20% battery", L"Open with Windows, switched off",
     L"Sahran: awake", L"Sahran: off",
     L"Turn on", L"Turn off", L"Open Sahran", L"Quit",
     L"Still on, down here by the clock. Right-click the eye to turn it off or quit.",
@@ -49,10 +58,15 @@ static const Strings STR[LANG_COUNT] = {
     L"باقي %02d:%02d:%02d",
     L"يقف", L"لما أوقفه بنفسي", L"لما %s يقفل", L"لما %s يخلّص",
     L"%s شغال دلوقتي", L"%s هادي بقاله %d:%02d",
+    L"لما التحميلات تخلص", L"لما الإيجنت يخلّص", L"لما إيجنت يخلّص (Claude Code أو Codex)", L"وصّل Claude Code أو Codex...",
+    L"نسختلك رسالة جاهزة.\n\n1. افتح Claude Code أو Codex والصقها (Ctrl+V).\n2. سيب الإيجنت يضيف الإعداد، ووافق لو سألك.\n\nبتعملها مرة واحدة بس لكل واحد. بعدها سهران هيعرف الإيجنت بدأ إمتى وخلّص إمتى.",
+    L"فاضل %d تحميل", L"التحميلات خلصت", L"مستني تحميل يبدأ",
+    L"إيجنت شغال: %d", L"الإيجنت خلّص. مستني %d ثانية لو هيكمّل", L"مستني إشارة من الإيجنت",
+    L"آخر مرة وقف", L"السجل", L"التحميلات خلصت", L"الإيجنت خلّص",
     L"وبعدها", { L"سيبه ينام في وقته", L"نيّمه على طول", L"اقفل الجهاز (شات داون)" },
     L"لما برنامج يقفل", L"لما برنامج يخلّص شغله (هادي 5 دقايق)", L"مفيش برامج مفتوحة",
     { L"بعد نص ساعة", L"بعد ساعة", L"بعد ساعتين", L"بعد 4 ساعات", L"بعد 8 ساعات", L"بعد 12 ساعة" },
-    L"خلي الشاشة منورة كمان", L"كمّل والغطا مقفول (على الشاحن)", L"اقف عند 20% بطارية", L"اشتغل مع ويندوز",
+    L"خلي الشاشة منورة كمان", L"كمّل والغطا مقفول (على الشاحن)", L"اقف عند 20% بطارية", L"افتح مع ويندوز وإنت واقف",
     L"Sahran: سهران", L"Sahran: واقف",
     L"شغّله", L"وقّفه", L"افتح سهران", L"اقفل خالص",
     L"لسه شغال هنا جنب الساعة. كليك يمين على العين عشان توقفه أو تقفله.",
@@ -60,3 +74,17 @@ static const Strings STR[LANG_COUNT] = {
     L"البطارية وصلت 20%. جهازك يقدر ينام دلوقتي.", L"ويندوز ماسمحش بتغيير إعداد الغطا.",
 },
 };
+
+// Copied for the user to paste into their agent. {JSONPATH} is where Sahran.exe is, escaped for JSON.
+static const wchar_t* AGENT_PROMPT =
+    L"Please connect yourself to Sahran, a small Windows app that keeps this PC awake while you work. It needs to be told when you start and finish a turn, through your hooks.\r\n\r\n"
+    L"Edit only your own user-level file, keep everything already in it, add to existing hook lists instead of replacing them, and don't add the same hook twice. If an older Sahran hook points to a different path, update it.\r\n\r\n"
+    L"If you are Claude Code: in %USERPROFILE%\\.claude\\settings.json, under \"hooks\":\r\n"
+    L"- UserPromptSubmit gets: {\"hooks\":[{\"type\":\"command\",\"command\":\"{JSONPATH}\",\"args\":[\"--agent-start\"],\"timeout\":10}]}\r\n"
+    L"- Stop, StopFailure, Interrupt and SessionEnd each get: {\"hooks\":[{\"type\":\"command\",\"command\":\"{JSONPATH}\",\"args\":[\"--agent-done\"],\"timeout\":10}]}\r\n\r\n"
+    L"If you are Codex: in %USERPROFILE%\\.codex\\hooks.json, under \"hooks\" (or the same thing as [hooks] tables in config.toml, if that is where my hooks already are):\r\n"
+    L"- UserPromptSubmit gets: {\"hooks\":[{\"type\":\"command\",\"command\":\"cmd.exe /d /c \\\"{JSONPATH}\\\" --agent-start\",\"timeout\":10}]}\r\n"
+    L"- Stop and SessionEnd get the same with --agent-done and \"timeout\":10; Interrupt gets it with \"timeout\":3.\r\n"
+    L"Then remind me to run /hooks and trust them, because Codex skips new hooks until I do.\r\n\r\n"
+    L"If you are another agent with hooks or a notify setting: run Sahran.exe --agent-start when a turn starts and --agent-done when it ends.\r\n\r\n"
+    L"Leave out any event your version doesn't know. Check that the file is still valid, then show me what you changed.\r\n";

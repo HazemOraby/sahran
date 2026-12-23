@@ -1,5 +1,8 @@
 // Starts a copy of itself as the "watched app" and checks what AppWatch makes of it.
+#include <algorithm>
+using std::min;
 #include "../src/appwatch.h"
+#include "../src/signals.h"
 #include <cstdio>
 #include <cstring>
 
@@ -22,8 +25,38 @@ static int app() {
         Sleep(200);
     }
 }
+static void put(const wchar_t* n, const char* s) { DWORD k; HANDLE f = CreateFileW(n, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr); WriteFile(f, s, lstrlenA(s), &k, nullptr); CloseHandle(f); }
+static void downloads() {
+    CreateDirectoryW(L"dl", nullptr); put(L"dl\\old.crdownload", "x");
+    HANDLE f = CreateFileW(L"dl\\old.crdownload", FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr); FILETIME t = { 0, 30000000 }; SetFileTime(f, nullptr, nullptr, &t); CloseHandle(f);
+    DownloadWatch w(L"dl"); w.sample(); Sleep(50); w.sample(); check("an abandoned download is ignored", !w.seen() && !w.left());
+    put(L"dl\\a.zip.crdownload", "1"); put(L"dl\\b.iso.part", "1"); w.sample(); check("two downloads are counted", w.left() == 2);
+    HANDLE a = CreateFileW(L"dl\\a.zip.crdownload", GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); w.sample(); check("a file the browser holds open still counts", w.left() == 2); CloseHandle(a);
+    MoveFileW(L"dl\\a.zip.crdownload", L"dl\\a.zip"); w.sample(); check("one finished, one left", w.left() == 1 && !w.doneSeconds());
+    MoveFileW(L"dl\\b.iso.part", L"dl\\b.iso"); w.sample(); Sleep(2100); w.sample(); check("all finished", !w.left() && w.doneSeconds() >= 2);
+    put(L"dl\\c.crdownload", "1"); w.sample(); check("a new one starts the wait again", w.left() == 1 && !w.doneSeconds());
+    for (auto n : { L"dl\\old.crdownload", L"dl\\a.zip", L"dl\\b.iso", L"dl\\c.crdownload" }) DeleteFileW(n);
+    RemoveDirectoryW(L"dl");
+    AgentWatch g; check("no agent heard from", g.idleSeconds() == -1); g.event(true, 1); g.event(true, 2); g.event(false, 1); check("one of two agents still working", g.working() == 1 && g.idleSeconds() == -1);
+    g.event(false, 2); Sleep(1100); check("both finished", g.idleSeconds() >= 1); g.event(true, 1); check("a new turn starts the wait again", g.idleSeconds() == -1);
+}
+// Runs this program again the way an agent runs a hook, with JSON on its standard input, and returns what it read.
+static DWORD hook(const char* json) {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, nullptr, TRUE }; HANDLE r, w; CreatePipe(&r, &w, &sa, 0); SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
+    wchar_t self[1024]; GetModuleFileNameW(nullptr, self, 1024); wchar_t cmd[] = L"x session"; STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi; DWORD code = 0, n;
+    si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = r; si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE); si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessW(self, cmd, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 0;
+    CloseHandle(r); WriteFile(w, json, lstrlenA(json), &n, nullptr); CloseHandle(w);
+    WaitForSingleObject(pi.hProcess, 10000); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return code;
+}
 int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "session")) { HookInput i = readHookInput(); return (int)(i.session ^ (i.background ? 0x40000000 : 0)); }
     if (argc > 1 && !strcmp(argv[1], "app")) return app();
+    downloads();
+    DWORD a = hook("{\"session_id\":\"abc\",\"cwd\":\"x\"}"), b = hook("{\"cwd\":\"x\", \"session_id\" : \"def\"}"); check("two sessions are told apart", a && b && a != b);
+    check("the same session is recognised", a == hook("{\"session_id\":\"abc\"}")); check("no session is fine", hook("{}") == 0);
+    check("tasks left running are noticed", hook("{\"background_tasks\": [ {\"id\":\"1\"}]}") == 0x40000000 && hook("{\"background_tasks\": [ ]}") == 0);
+    check("the same words in a message are not", hook("{\"last_assistant_message\":\"\\\"background_tasks\\\":[1]\"}") == 0);
     wchar_t self[1024]; GetModuleFileNameW(nullptr, self, 1024); CopyFileW(self, L"watched_app.exe", FALSE);
     wchar_t cmd[] = L"watched_app.exe app"; STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
     if (!CreateProcessW(L"watched_app.exe", cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return 2;

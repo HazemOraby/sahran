@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Sahran VERSION 1.1.0 LANGUAGES C CXX RC)
+project(Sahran VERSION 1.2.0 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ if(DEMO_LAPTOP)
 endif()
 target_compile_options(Sahran PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_options(Sahran PRIVATE -municode -static -s)
-target_link_libraries(Sahran PRIVATE shell32 gdi32 advapi32)
+target_link_libraries(Sahran PRIVATE shell32 ole32 gdi32 advapi32)
 
 # These system DLLs are loaded on first use instead of at startup, so main() can first tell Windows to take them from
 # System32 only. Otherwise a fake copy sitting next to Sahran.exe would be loaded in their place.

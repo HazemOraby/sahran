@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <usp10.h>
 #include <dwmapi.h>
 #include <algorithm>
@@ -16,6 +17,7 @@ using std::min; using std::max;
 #include <gdiplus.h>
 #include "power.h"
 #include "appwatch.h"
+#include "signals.h"
 #include "strings.h"
 using namespace Gdiplus;
 
@@ -23,12 +25,13 @@ static const wchar_t* APP = L"Sahran";
 static const wchar_t* CLS = L"SahranWnd";
 static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-enum { WM_TRAY = WM_APP + 1, T_TICK = 1, T_ANIM = 2 };
-enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_TIME = 100, M_APP = 200, M_QUIET = 300, M_THEN = 400 };
-enum Item { NONE, EYE, LANG, STOP, THEN, SCREEN, LID, BATTERY, AUTOSTART };
+enum { WM_TRAY = WM_APP + 1, WM_AGENT = WM_APP + 2, T_TICK = 1, T_ANIM = 2 };
+enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_DOWNLOADS = 50, M_AGENT, M_CONNECT = 60, M_HISTORY, M_TIME = 100, M_APP = 200, M_QUIET = 300, M_THEN = 400 };
+enum Item { NONE, EYE, LANG, STOP, THEN, SCREEN, LID, BATTERY, AUTOSTART, HISTORY };
 static const int DURATIONS[6] = { 30, 60, 120, 240, 480, 720 };    // minutes
-static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60, SLEPT = 30;      // seconds
-enum Wait { NO_APP, APP_CLOSES, APP_FINISHES };
+static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60, SLEPT = 30,
+                 DOWNLOADS_NEED = 30, AGENT_NEED = 2 * 60;      // seconds
+enum Wait { NO_WAIT, APP_CLOSES, APP_FINISHES, DOWNLOADS, AGENT };
 enum Then { LET_SLEEP, SLEEP_NOW, SHUT_DOWN };
 
 // Layout, in 96-dpi units
@@ -40,6 +43,7 @@ static Lang g_lang;
 static Item g_hot, g_down, g_focus = EYE;
 static std::vector<Item> g_rows;
 static ULONGLONG g_since; static int g_minutes;                    // g_minutes 0 = no time limit
+static DownloadWatch g_downloads; static AgentWatch g_agent; static std::wstring g_lastStop;
 static Wait g_wait; static AppWatch g_app; static std::wstring g_appName;   // app we are waiting for
 static bool g_battArmed;                                            // charge has been above 20% since turning on
 static Then g_then;                                                 // never saved, so a shutdown is always a fresh choice
@@ -124,6 +128,8 @@ static RectF itemRect(Item i) {
 }
 static bool isSet(Item i) { return i == SCREEN ? g_screen : i == LID ? g_lid : i == BATTERY ? g_battStop : g_autostart; }
 static std::wstring stopValue() {
+    if (g_wait == DOWNLOADS) return T().stopDownloads;
+    if (g_wait == AGENT) return T().stopAgent;
     if (g_wait) { wchar_t b[300]; wsprintfW(b, g_wait == APP_CLOSES ? T().stopApp : T().stopQuiet, g_appName.c_str()); return b; }
     for (int i = 0; i < 6; i++) if (g_minutes == DURATIONS[i]) return T().durations[i];
     return T().stopManual;
@@ -154,6 +160,13 @@ static void paint(HDC hdc, int cw, int ch) {
                 int q = g_app.quietSeconds();
                 if (q) wsprintfW(b, t.appQuiet, g_appName.c_str(), q / 60, q % 60); else wsprintfW(b, t.appWorking, g_appName.c_str());
             }
+            else if (g_wait == DOWNLOADS) {
+                if (g_downloads.left()) wsprintfW(b, t.downloadsLeft, g_downloads.left()); else lstrcpynW(b, g_downloads.seen() ? t.downloadsDone : t.downloadsNone, 200);
+            }
+            else if (g_wait == AGENT) {
+                int q = g_agent.idleSeconds();
+                if (g_agent.working()) wsprintfW(b, t.agentWorking, g_agent.working()); else if (q >= 0) wsprintfW(b, t.agentDone, max(0, AGENT_NEED - q)); else lstrcpynW(b, t.agentNone, 200);
+            }
             else if (g_minutes) { s = max(0, g_minutes * 60 - s); wsprintfW(b, t.timeLeft, s / 3600, s / 60 % 60, s % 60); }
             else wsprintfW(b, L"%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
             text(g, b, 16, false, AMBER, 10, 274, W - 20, 24, CENTER);
@@ -168,10 +181,10 @@ static void paint(HDC hdc, int cw, int ch) {
                 GraphicsState st = g.Save(); g.SetClip(&panel);
                 SolidBrush hb(HOT); g.FillRectangle(&hb, S(r.X), S(r.Y), S(r.Width), S(r.Height)); g.Restore(st);
             }
-            if (i == STOP || i == THEN) {
-                bool idle = i == THEN && !g_wait && !g_minutes;          // nothing will trigger it yet
-                text(g, i == STOP ? t.stop : t.then, 15, false, INK, mx(PAD + 14, 70), r.Y, 70, r.Height, START);
-                text(g, i == STOP ? stopValue().c_str() : t.thenOptions[g_then], 15, false, idle ? DIM : AMBER, mx(PAD + 84, 204), r.Y, 204, r.Height, END);
+            if (i == STOP || i == THEN || i == HISTORY) {
+                bool idle = i == HISTORY || (i == THEN && !g_wait && !g_minutes);          // nothing will trigger it yet
+                text(g, i == STOP ? t.stop : i == THEN ? t.then : t.last, 15, false, INK, mx(PAD + 14, 70), r.Y, 70, r.Height, START);
+                text(g, i == STOP ? stopValue().c_str() : i == THEN ? t.thenOptions[g_then] : g_lastStop.c_str(), 15, false, idle ? DIM : AMBER, mx(PAD + 84, 204), r.Y, 204, r.Height, END);
                 float cx = mx(W - PAD - 24, 9) + 4.5f, cy = r.Y + r.Height / 2;
                 Pen c(DIM, S(1.8f)); c.SetStartCap(LineCapRound); c.SetEndCap(LineCapRound);
                 g.DrawLine(&c, S(cx - 4), S(cy - 1.5f), S(cx), S(cy + 2.5f)); g.DrawLine(&c, S(cx), S(cy + 2.5f), S(cx + 4), S(cy - 1.5f));
@@ -203,7 +216,7 @@ static void tray(DWORD msg, const wchar_t* balloon = nullptr) {
 }
 
 // ---------- actions ----------
-static void forgetApp() { g_wait = NO_APP; g_app = AppWatch(); g_appName.clear(); }
+static void forgetApp() { g_wait = NO_WAIT; g_app = AppWatch(); g_appName.clear(); }
 static void endCountdown() {
     if (!g_countFrom) return;
     g_countFrom = 0; SetWindowPos(g_wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -232,8 +245,33 @@ static void writeAutostart(bool on) {
 }
 static void showWnd() { ShowWindow(g_wnd, IsIconic(g_wnd) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(g_wnd); refresh(); }
 
+// ---------- history ----------
+static std::wstring knownFolder(const GUID& id) { PWSTR p = nullptr; std::wstring s; if (SHGetKnownFolderPath(id, 0, nullptr, &p) == S_OK) s = p; CoTaskMemFree(p); return s; }
+static const GUID LOCAL_APPDATA = { 0xF1B32785, 0x6FBA, 0x4FCF, { 0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91 } };
+static const GUID DOWNLOADS_DIR = { 0x374DE290, 0x123F, 0x4565, { 0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B } };
+static std::wstring historyFile() { std::wstring d = knownFolder(LOCAL_APPDATA) + L"\\Sahran"; CreateDirectoryW(d.c_str(), nullptr); return d + L"\\history.txt"; }
+static std::string utf8(const std::wstring& w) { int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string s(n, 0); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr); return s; }
+static void addHistoryRow();
+static void remember(const std::wstring& why, Then then) {
+    SYSTEMTIME t; GetLocalTime(&t); wchar_t b[400];
+    wsprintfW(b, L"%02d:%02d  %s", t.wHour, t.wMinute, why.c_str()); g_lastStop = b;
+    RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"LastStop", REG_SZ, b, (lstrlenW(b) + 1) * 2);
+    wsprintfW(b, L"%04d-%02d-%02d %02d:%02d  %s  >  %s\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, why.c_str(), T().thenOptions[then]);
+    HANDLE f = CreateFileW(historyFile().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr); if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz = {}; GetFileSizeEx(f, &sz); DWORD n; std::string s = utf8(b);
+    if (sz.QuadPart > 200000) { SetEndOfFile(f); sz.QuadPart = 0; }        // start over rather than grow for ever
+    if (!sz.QuadPart) s = "\xEF\xBB\xBF" + s;
+    SetFilePointer(f, 0, nullptr, FILE_END); WriteFile(f, s.data(), (DWORD)s.size(), &n, nullptr); CloseHandle(f);
+    addHistoryRow();
+}
+static void openHistory() {
+    wchar_t w[MAX_PATH]; GetWindowsDirectoryW(w, MAX_PATH);
+    ShellExecuteW(g_wnd, nullptr, (std::wstring(w) + L"\\notepad.exe").c_str(), (L"\"" + historyFile() + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 // The wait is over: stop, or give the user a minute to call off the sleep or shutdown.
 static void finish(const wchar_t* why) {
+    remember(why, g_then);
     if (g_then == LET_SLEEP) { setOn(false, why); return; }
     g_countWhy = why; g_countFrom = GetTickCount64(); showWnd(); MessageBeep(MB_ICONEXCLAMATION);
     SetWindowPos(g_wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
@@ -286,13 +324,28 @@ static void fillStopMenu(HMENU m, std::vector<OpenApp>& apps) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     for (int i = 0; i < 6; i++) AppendMenuW(m, MF_STRING | (!g_wait && g_minutes == DURATIONS[i] ? MF_CHECKED : 0), M_TIME + i, T().durations[i]);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | (g_wait == DOWNLOADS ? MF_CHECKED : 0), M_DOWNLOADS, T().stopDownloads);
+    AppendMenuW(m, MF_STRING | (g_wait == AGENT ? MF_CHECKED : 0), M_AGENT, T().stopAgentMenu);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_QUIET, APP_FINISHES), T().stopQuietMenu);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)appMenu(apps, M_APP, APP_CLOSES), T().stopAppMenu);
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING, M_CONNECT, T().connect);
 }
 static HMENU thenMenu() {
     HMENU m = CreatePopupMenu();
     for (int i = 0; i < 3; i++) AppendMenuW(m, MF_STRING | (g_then == i ? MF_CHECKED : 0), M_THEN + i, T().thenOptions[i]);
     return m;
+}
+static void copyText(const std::wstring& s) {
+    if (!OpenClipboard(g_wnd)) return;
+    EmptyClipboard(); HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * 2);
+    if (h) { memcpy(GlobalLock(h), s.c_str(), (s.size() + 1) * 2); GlobalUnlock(h); if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h); }
+    CloseClipboard();
+}
+// Agents can edit their own settings, so hand them the request instead of touching their files from here.
+static void connectAgent() {
+    std::wstring p = exePath(), esc, s = AGENT_PROMPT; for (wchar_t c : p) { if (c == L'\\') esc += c; esc += c; }
+    for (size_t k; (k = s.find(L"{JSONPATH}")) != std::wstring::npos;) s.replace(k, 10, esc);
+    copyText(s); MessageBoxW(g_wnd, T().connectHelp, APP, MB_OK | MB_ICONINFORMATION | (T().rtl ? MB_RTLREADING | MB_RIGHT : 0));
 }
 static void act(Item i);
 static void command(int c, const std::vector<OpenApp>& apps) {
@@ -300,6 +353,8 @@ static void command(int c, const std::vector<OpenApp>& apps) {
     else if (c == M_OPEN) showWnd();
     else if (c == M_QUIT) DestroyWindow(g_wnd);
     else if (c > 0 && c < M_MANUAL) act((Item)c);
+    else if (c == M_CONNECT) connectAgent();
+    else if (c == M_HISTORY) openHistory();
     else if (c >= M_THEN) { endCountdown(); g_then = (Then)(c - M_THEN); refresh(); }
     else if (c >= M_MANUAL) {
         // Choosing when to stop also starts it: the wait begins now.
@@ -308,6 +363,8 @@ static void command(int c, const std::vector<OpenApp>& apps) {
             const OpenApp& a = apps[c - (c >= M_QUIET ? M_QUIET : M_APP)];
             g_wait = c >= M_QUIET ? APP_FINISHES : APP_CLOSES; g_app = AppWatch(a.exe); g_appName = a.name; g_app.sample();
         }
+        if (c == M_DOWNLOADS) { g_wait = DOWNLOADS; g_downloads = DownloadWatch(knownFolder(DOWNLOADS_DIR)); g_downloads.sample(); }
+        if (c == M_AGENT) { g_wait = AGENT; g_agent.forgetIdle(); if (!regGet(L"AgentSeen", 0)) connectAgent(); }
         if (!g_on) setOn(true); else if (g_minutes) g_since = GetTickCount64();
         refresh();
     }
@@ -331,6 +388,7 @@ static void trayMenu() {
     AppendMenuW(m, MF_STRING | (g_screen ? MF_CHECKED : 0), SCREEN, T().screen);
     AppendMenuW(m, MF_STRING, LANG, T().otherLang);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (!g_lastStop.empty()) AppendMenuW(m, MF_STRING, M_HISTORY, T().mHistory);
     AppendMenuW(m, MF_STRING, M_OPEN, T().mOpen); AppendMenuW(m, MF_STRING, M_QUIT, T().mQuit);
     POINT p; GetCursorPos(&p); command(popup(m, p, 0), apps);
 }
@@ -343,6 +401,7 @@ static void act(Item i) {
     case LID: g_lid = !g_lid; regSet(L"LidClosed", g_lid); apply(); break;
     case BATTERY: g_battStop = !g_battStop; regSet(L"StopOnLowBattery", g_battStop); g_battArmed = true; break;
     case AUTOSTART: writeAutostart(!g_autostart); break;
+    case HISTORY: openHistory(); break;
     default: break;
     }
     refresh();
@@ -354,18 +413,22 @@ static void tick() {
     // shuts down the moment they wake it: call off any countdown and let an expired timer simply stop.
     if (g_on && slept) {
         if (g_countFrom) cancelCountdown();
-        else if (g_wait) g_app = AppWatch(g_app.exe());
+        else if (g_wait == DOWNLOADS ? g_downloads.doneSeconds() > 0 : g_wait == AGENT && g_agent.idleSeconds() >= 0) setOn(false);
+        else if (g_wait == APP_CLOSES || g_wait == APP_FINISHES) g_app = AppWatch(g_app.exe());
         else if (g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) setOn(false, T().nTimeUp);
     }
     if (g_on && g_lid && lidPlanChanged()) { lidRestore(); apply(); }
     if (g_on) {
-        if (g_wait) g_app.sample();
+        if (g_wait == APP_CLOSES || g_wait == APP_FINISHES) g_app.sample();
+        if (g_wait == DOWNLOADS) g_downloads.sample();
         if (g_countFrom) { if (!countLeft()) runThen(); }
+        else if (g_wait == DOWNLOADS) { if (g_downloads.doneSeconds() >= DOWNLOADS_NEED) finish(T().nDownloads); }
+        else if (g_wait == AGENT) { if (g_agent.idleSeconds() >= AGENT_NEED) finish(T().nAgent); }
         else if (g_wait && (g_wait == APP_CLOSES ? g_app.closedSeconds() >= CLOSED_NEED : g_app.quietSeconds() >= QUIET_NEED || !g_app.running())) {
             wchar_t b[200]; wsprintfW(b, g_wait == APP_CLOSES ? T().nAppClosed : T().nAppDone, g_appName.c_str()); finish(b);
         }
         else if (g_minutes && secondsOn() >= (ULONGLONG)g_minutes * 60) finish(T().nTimeUp);
-        else if (g_battStop && low && g_battArmed) setOn(false, T().nBattery);
+        else if (g_battStop && low && g_battArmed) { remember(T().nBattery, LET_SLEEP); setOn(false, T().nBattery); }
     }
     if ((g_on || changed) && IsWindowVisible(g_wnd)) refresh();
 }
@@ -387,6 +450,11 @@ static void place(UINT dpi, const POINT* at) {
     int w = (int)(S(W) + .5f) + fw, h = (int)(S(winH()) + .5f) + fh;
     int x = at ? at->x : (mi.rcWork.left + mi.rcWork.right - w) / 2, y = at ? at->y : mi.rcWork.top + (wa - h) / 2;
     SetWindowPos(g_wnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE); refresh();
+}
+
+static void addHistoryRow() {
+    if (!g_rows.empty() && g_rows.back() == HISTORY) return;
+    g_rows.push_back(HISTORY); RECT r; GetWindowRect(g_wnd, &r); POINT p = { r.left, r.top }; UINT d = GetDpiForWindow(g_wnd); place(d ? d : 96, &p);
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -418,6 +486,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if ((w == VK_SPACE || w == VK_RETURN) && !(l & (1 << 30))) act(g_focus);
         return 0;
     case WM_DPICHANGED: { RECT* r = (RECT*)l; POINT p = { r->left, r->top }; place(HIWORD(w), &p); return 0; }
+    case WM_AGENT:
+        if (!regGet(L"AgentSeen", 0)) regSet(L"AgentSeen", 1);
+        g_agent.event(w != 0, l); if (IsWindowVisible(h)) refresh(); return 0;
     case WM_TRAY: if (l == WM_LBUTTONUP) showWnd(); else if (l == WM_RBUTTONUP) trayMenu(); return 0;
     case WM_CLOSE:
         if (g_countFrom) cancelCountdown();
@@ -434,6 +505,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     // Take DLLs from System32 only, never from the folder Sahran.exe happens to sit in (see CMakeLists.txt).
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
+    if (wcsstr(cmd, L"--agent-")) {                                // called by an agent's hook: pass it on and leave
+        HWND o = FindWindowW(CLS, nullptr); HookInput in = readHookInput(); DWORD n;
+        if (o) PostMessageW(o, WM_AGENT, in.background || wcsstr(cmd, L"--agent-start"), in.session);
+        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE); if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, "{}\n", 3, &n, nullptr);
+        return 0;
+    }
     bool startHidden = wcsstr(cmd, L"--tray") != nullptr;
     CreateMutexW(nullptr, FALSE, L"Local\\SahranSingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {                  // already running: bring it forward
@@ -449,6 +526,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     g_screen = regGet(L"KeepScreenOn", 0) != 0; g_lid = hasLid() && regGet(L"LidClosed", 0); g_battStop = regGet(L"StopOnLowBattery", 1) != 0;
     g_autostart = readAutostart(); if (g_autostart) writeAutostart(true);    // keeps the path right if the exe was moved
     g_rows = { STOP, THEN, SCREEN }; if (hasLid()) g_rows.push_back(LID); if (hasBattery()) g_rows.push_back(BATTERY); g_rows.push_back(AUTOSTART);
+    wchar_t ls[400]; DWORD lz = sizeof ls;
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"LastStop", RRF_RT_REG_SZ, nullptr, ls, &lz) == ERROR_SUCCESS) { g_lastStop = ls; g_rows.push_back(HISTORY); }
 
     WNDCLASSEXW wc = { sizeof wc }; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = CLS;
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
@@ -460,7 +539,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     if (!g_wnd) return 1;
     UINT dpi = GetDpiForWindow(g_wnd); place(dpi ? dpi : 96, nullptr);
     BOOL dark = TRUE; DwmSetWindowAttribute(g_wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    tray(NIM_ADD); setOn(true);                                    // opening the app switches it on
+    tray(NIM_ADD); setOn(!startHidden);                            // opening it switches it on; starting with Windows does not
     SetTimer(g_wnd, T_TICK, 1000, nullptr);
     if (!startHidden) { ShowWindow(g_wnd, SW_SHOWNORMAL); SetForegroundWindow(g_wnd); }
 
