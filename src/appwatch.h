@@ -2,6 +2,7 @@
 #pragma once
 #include <windows.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -12,12 +13,14 @@ static bool isAppWindow(HWND h) {
     return IsWindowVisible(h) && !GetWindow(h, GW_OWNER) && !(GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) && GetWindowTextLengthW(h) > 0;
 }
 
+using std::min;
+
 class AppWatch {
     struct Use { ULONGLONG cpu, io; };
     std::wstring exe_;                              // file name, such as claude.exe
     std::map<DWORD, Use> last_;
     ULONGLONG firstAt_ = 0, lastAt_ = 0, quietSince_ = 0, goneSince_ = 0;
-    double cpu_ = 1, io_ = 1e6, settle_ = 20;       // running averages; they start high, so an app is "working" until shown otherwise
+    double cpu_ = 0.5, io_ = 400 * 1024, settle_ = 20;       // running averages; they start high, so an app is "working" until shown otherwise
     std::set<DWORD> own_, family_;
 
     static ULONGLONG u64(FILETIME f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
@@ -66,7 +69,8 @@ public:
         }
         if (lastAt_ && now > lastAt_) {
             double dt = (now - lastAt_) / 1000.0, k = dt / (dt + settle_);
-            cpu_ += (cpu / dt - cpu_) * k; io_ += (io / dt - io_) * k;
+            // Capped at ten times the limit, so that one short burst can't pass for minutes of work.
+            cpu_ += (min(cpu / dt, 10 * QUIET_CPU) - cpu_) * k; io_ += (min(io / dt, 10 * QUIET_IO) - io_) * k;
         }
         last_.swap(cur); lastAt_ = now; if (!firstAt_) firstAt_ = now;
         if (cpu_ > QUIET_CPU || io_ > QUIET_IO) quietSince_ = 0; else if (!quietSince_) quietSince_ = now;
