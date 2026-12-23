@@ -58,6 +58,31 @@ jobs:
           Stop-Process $s, $w -Force -ErrorAction SilentlyContinue
           if (-not ($still -and $let)) { throw 'Closing to the tray was not noticed' }
           exit 0
+      - name: The try-it commands from the docs work
+        shell: pwsh
+        run: |
+          function Awake { (powercfg /requests | Out-String) -match 'Sahran' }
+          function Leave { Get-Process Sahran -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+          $d = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+          "downloads folder: $d"
+          Start-Process .\Sahran.exe '--when-downloads-finish'; Start-Sleep 4
+          1..10 | % { Add-Content "$d\sahran-test.crdownload" ('x' * 100000); Start-Sleep 2 }
+          $a = Awake; Move-Item "$d\sahran-test.crdownload" "$d\sahran-test.txt" -Force; Start-Sleep 15; $b = Awake; Start-Sleep 25; $c = Awake
+          "download: during $a, just after $b, later $c"; Leave
+          if (-not ($a -and $b -and -not $c)) { throw 'download try-it failed' }
+          Start-Process .\Sahran.exe '--when-agent-finishes'; Start-Sleep 4
+          $s = (Get-Process Sahran | Select-Object -First 1).Path
+          & $s --agent-start; Start-Sleep 20; $a = Awake; & $s --agent-done; Start-Sleep 90; $b = Awake; Start-Sleep 40; $c = Awake
+          "agent: during $a, just after $b, later $c"; Leave
+          if (-not ($a -and $b -and -not $c)) { throw 'agent try-it failed' }
+          '{"session_id":"one"}' > one.json; '{"session_id":"two"}' > two.json
+          Start-Process .\Sahran.exe '--when-agent-finishes'; Start-Sleep 4
+          foreach ($f in 'one','two') { cmd /d /c "type $f.json | `"$s`" --agent-start" }
+          cmd /d /c "type one.json | `"$s`" --agent-done"; Start-Sleep 130; $a = Awake
+          cmd /d /c "type two.json | `"$s`" --agent-done"; Start-Sleep 130; $b = Awake
+          "two agents: one still working $a, both done $b"; Leave
+          if (-not ($a -and -not $b)) { throw 'two agents were not kept apart' }
+          exit 0
       - name: Windows reports the power request, then its release
         shell: pwsh
         run: |

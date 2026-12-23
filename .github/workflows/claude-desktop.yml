@@ -1,9 +1,7 @@
 name: claude-desktop
-# Tries the real Claude desktop app, which hides next to the clock when its window is closed. Run by hand or on dev.
+# Tries the real Claude desktop app, which hides next to the clock when its window is closed. Run by hand.
 on:
   workflow_dispatch:
-  push:
-    branches: [dev]
 permissions:
   contents: read
 jobs:

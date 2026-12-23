@@ -28,7 +28,7 @@ static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\
 enum { WM_TRAY = WM_APP + 1, WM_AGENT = WM_APP + 2, T_TICK = 1, T_ANIM = 2 };
 enum { M_TOGGLE = 10, M_OPEN, M_QUIT, M_MANUAL, M_DOWNLOADS = 50, M_AGENT, M_CONNECT = 60, M_HISTORY, M_TIME = 100, M_APP = 200, M_QUIET = 300, M_THEN = 400 };
 enum Item { NONE, EYE, LANG, STOP, THEN, SCREEN, LID, BATTERY, AUTOSTART, HISTORY };
-static const int DURATIONS[6] = { 30, 60, 120, 240, 480, 720 };    // minutes
+static const int DURATIONS[7] = { 1, 30, 60, 120, 240, 480, 720 };    // minutes
 static const int QUIET_NEED = 5 * 60, CLOSED_NEED = 5, COUNTDOWN = 60, SLEPT = 30,
                  DOWNLOADS_NEED = 30, AGENT_NEED = 2 * 60;      // seconds
 enum Wait { NO_WAIT, APP_CLOSES, APP_FINISHES, DOWNLOADS, AGENT };
@@ -133,7 +133,7 @@ static std::wstring stopValue() {
     if (g_wait == DOWNLOADS) return T().stopDownloads;
     if (g_wait == AGENT) return T().stopAgent;
     if (g_wait) { wchar_t b[300]; wsprintfW(b, g_wait == APP_CLOSES ? T().stopApp : T().stopQuiet, g_appName.c_str()); return b; }
-    for (int i = 0; i < 6; i++) if (g_minutes == DURATIONS[i]) return T().durations[i];
+    for (int i = 0; i < 7; i++) if (g_minutes == DURATIONS[i]) return T().durations[i];
     return T().stopManual;
 }
 static int countLeft() { return max(0, COUNTDOWN - (int)((GetTickCount64() - g_countFrom) / 1000)); }
@@ -326,13 +326,13 @@ static HMENU appMenu(const std::vector<OpenApp>& apps, int base, Wait kind) {
 static void fillStopMenu(HMENU m, std::vector<OpenApp>& apps) {
     const Strings& t = T(); EnumWindows(collectApps, (LPARAM)&apps);
     HMENU times = CreatePopupMenu(); bool timed = !g_wait && g_minutes;
-    for (int i = 0; i < 6; i++) menuAdd(times, M_TIME + i, t.durations[i], G_CLOCK, timed && g_minutes == DURATIONS[i]);
+    for (int i = 0; i < 7; i++) menuAdd(times, M_TIME + i, t.durations[i], G_CLOCK, timed && g_minutes == DURATIONS[i]);
     menuAdd(m, M_MANUAL, t.stopManual, G_EYE, !g_minutes && !g_wait);
     menuLine(m);
     menuAdd(m, M_DOWNLOADS, t.stopDownloads, G_DOWNLOAD, g_wait == DOWNLOADS);
     menuAdd(m, M_AGENT, t.stopAgent, G_AGENT, g_wait == AGENT, t.agentSub);
     menuAdd(m, 0, t.stopQuietMenu, G_PULSE, g_wait == APP_FINISHES, t.quietSub, appMenu(apps, M_QUIET, APP_FINISHES));
-    menuAdd(m, 0, t.stopAppMenu, G_WINDOW, g_wait == APP_CLOSES, L"", appMenu(apps, M_APP, APP_CLOSES));
+    menuAdd(m, 0, t.stopAppMenu, G_WINDOW, g_wait == APP_CLOSES, t.closeSub, appMenu(apps, M_APP, APP_CLOSES));
     menuAdd(m, 0, t.stopTime, G_CLOCK, timed, L"", times);
     menuLine(m);
     menuAdd(m, M_CONNECT, t.connect, G_LINK);
@@ -365,7 +365,7 @@ static void command(int c, const std::vector<OpenApp>& apps) {
     else if (c >= M_THEN) { endCountdown(); g_then = (Then)(c - M_THEN); refresh(); }
     else if (c >= M_MANUAL) {
         // Choosing when to stop also starts it: the wait begins now.
-        endCountdown(); forgetApp(); g_minutes = c >= M_TIME && c < M_TIME + 6 ? DURATIONS[c - M_TIME] : 0;
+        endCountdown(); forgetApp(); g_minutes = c >= M_TIME && c < M_TIME + 7 ? DURATIONS[c - M_TIME] : 0;
         if (c >= M_APP) {
             const OpenApp& a = apps[c - (c >= M_QUIET ? M_QUIET : M_APP)];
             g_wait = c >= M_QUIET ? APP_FINISHES : APP_CLOSES; g_app = AppWatch(a.exe); g_appName = a.name; g_app.sample();
@@ -525,6 +525,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     // Sahran.exe --when-closed notepad.exe, or --when-finished blender.exe
     Wait startWait = wcsstr(cmd, L"--when-closed ") ? APP_CLOSES : wcsstr(cmd, L"--when-finished ") ? APP_FINISHES : NO_WAIT; std::wstring startApp;
     if (startWait) { startApp = wcsstr(cmd, startWait == APP_CLOSES ? L"--when-closed " : L"--when-finished "); startApp = startApp.substr(startApp.find(L' ') + 1); startApp = startApp.substr(0, startApp.find(L' ')); }
+    if (wcsstr(cmd, L"--when-downloads-finish")) startWait = DOWNLOADS;
+    if (wcsstr(cmd, L"--when-agent-finishes")) startWait = AGENT;
     bool startHidden = wcsstr(cmd, L"--tray") != nullptr;
     CreateMutexW(nullptr, FALSE, L"Local\\SahranSingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {                  // already running: bring it forward
@@ -554,6 +556,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     UINT dpi = GetDpiForWindow(g_wnd); place(dpi ? dpi : 96, nullptr);
     BOOL dark = TRUE; DwmSetWindowAttribute(g_wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     tray(NIM_ADD); setOn(!startHidden);                            // opening it switches it on; starting with Windows does not
+    if (startWait == DOWNLOADS) { g_wait = DOWNLOADS; g_downloads = DownloadWatch(knownFolder(DOWNLOADS_DIR)); g_downloads.sample(); }
+    if (startWait == AGENT) g_wait = AGENT;
     if (startWait && !startApp.empty()) { g_wait = startWait; g_app = AppWatch(startApp); g_appName = startApp.substr(0, std::min<size_t>(28, startApp.find_last_of(L'.'))); g_app.sample(); }
     SetTimer(g_wnd, T_TICK, 1000, nullptr);
     if (!startHidden) { ShowWindow(g_wnd, SW_SHOWNORMAL); SetForegroundWindow(g_wnd); }

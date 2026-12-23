@@ -12,13 +12,13 @@ struct Strings {
     const wchar_t *timeLeft;                        // wsprintf: h, m, s
     const wchar_t *stop, *stopManual, *stopApp, *stopQuiet;   // the last two: wsprintf with the app name
     const wchar_t *appWorking, *appChecking, *appOpen, *appQuiet;           // wsprintf: app name; app name, minutes, seconds
-    const wchar_t *stopDownloads, *stopAgent, *agentSub, *quietSub, *stopTime, *connect, *connectHelp;
+    const wchar_t *stopDownloads, *stopAgent, *agentSub, *quietSub, *closeSub, *stopTime, *connect, *connectHelp;
     const wchar_t *downloadsLeft, *downloadsDone, *downloadsNone;   // the first: wsprintf with a count
     const wchar_t *agentWorking, *agentDone, *agentNone;            // wsprintf: count; seconds to wait
     const wchar_t *last, *mHistory, *nDownloads, *nAgent;
     const wchar_t *then, *thenOptions[3];           // same order as Then in main.cpp
     const wchar_t *stopAppMenu, *stopQuietMenu, *noApps;
-    const wchar_t *durations[6];                    // same order as DURATIONS in main.cpp
+    const wchar_t *durations[7];                    // same order as DURATIONS in main.cpp
     const wchar_t *screen, *lid, *battery, *autostart;
     const wchar_t *tipOn, *tipOff;
     const wchar_t *mTurnOn, *mTurnOff, *mOpen, *mQuit;
@@ -35,14 +35,14 @@ static const Strings STR[LANG_COUNT] = {
     L"%02d:%02d:%02d left",
     L"Stop", L"When I turn it off", L"When %s closes", L"When %s finishes",
     L"%s is working", L"Checking what %s is doing...", L"Waiting for %s to close", L"%s has been quiet for %d:%02d",
-    L"When downloads finish", L"When an AI agent finishes", L"Claude Code, Codex and others", L"Quiet for 5 minutes", L"After a set time", L"Connect Claude Code or Codex...",
+    L"When downloads finish", L"When an AI agent finishes", L"Claude Code, Codex and others", L"Quiet for 5 minutes, window open or not", L"Seconds after you close its window", L"After a set time", L"Connect Claude Code or Codex...",
     L"A setup request has been copied.\n\n1. Open Claude Code or Codex and paste it (Ctrl+V).\n2. Let the agent add the setting, and approve it if asked.\n\nYou only do this once for each. After that, Sahran knows when the agent starts and finishes.",
     L"Downloads left: %d", L"Downloads finished", L"Waiting for a download to start",
     L"Agents working: %d", L"Agent finished. Waiting %d s in case it goes on", L"Waiting to hear from an agent",
     L"Last stop", L"History", L"Downloads finished", L"Agent finished",
     L"Then", { L"Let the PC sleep", L"Sleep right away", L"Shut down" },
     L"When an app closes", L"When an app finishes working", L"No open apps found",
-    { L"After 30 minutes", L"After 1 hour", L"After 2 hours", L"After 4 hours", L"After 8 hours", L"After 12 hours" },
+    { L"After 1 minute, to try it", L"After 30 minutes", L"After 1 hour", L"After 2 hours", L"After 4 hours", L"After 8 hours", L"After 12 hours" },
     L"Keep the screen on too", L"Stay on with lid closed (charging)", L"Stop at 20% battery", L"Open with Windows, switched off",
     L"Sahran: awake", L"Sahran: off",
     L"Turn on", L"Turn off", L"Open Sahran", L"Quit",
@@ -58,14 +58,14 @@ static const Strings STR[LANG_COUNT] = {
     L"باقي %02d:%02d:%02d",
     L"يقف", L"لما أوقفه بنفسي", L"لما %s يقفل", L"لما %s يخلّص",
     L"%s شغال دلوقتي", L"بشوف %s بيعمل إيه...", L"مستني %s يقفل", L"%s هادي بقاله %d:%02d",
-    L"لما التحميلات تخلص", L"لما الإيجنت يخلّص", L"Claude Code وCodex وغيرهم", L"هادي بقاله 5 دقايق", L"بعد وقت معين", L"وصّل Claude Code أو Codex...",
+    L"لما التحميلات تخلص", L"لما الإيجنت يخلّص", L"Claude Code وCodex وغيرهم", L"هدي 5 دقايق، والشباك مفتوح عادي", L"أول ما تقفل شباكه بثواني", L"بعد وقت معين", L"وصّل Claude Code أو Codex...",
     L"نسختلك رسالة جاهزة.\n\n1. افتح Claude Code أو Codex والصقها (Ctrl+V).\n2. سيب الإيجنت يضيف الإعداد، ووافق لو سألك.\n\nبتعملها مرة واحدة بس لكل واحد. بعدها سهران هيعرف الإيجنت بدأ إمتى وخلّص إمتى.",
     L"فاضل %d تحميل", L"التحميلات خلصت", L"مستني تحميل يبدأ",
     L"إيجنت شغال: %d", L"الإيجنت خلّص. مستني %d ثانية لو هيكمّل", L"مستني إشارة من الإيجنت",
     L"آخر مرة وقف", L"السجل", L"التحميلات خلصت", L"الإيجنت خلّص",
     L"وبعدها", { L"سيبه ينام في وقته", L"نيّمه على طول", L"اقفل الجهاز (شات داون)" },
     L"لما برنامج يقفل", L"لما برنامج يخلّص شغله", L"مفيش برامج مفتوحة",
-    { L"بعد نص ساعة", L"بعد ساعة", L"بعد ساعتين", L"بعد 4 ساعات", L"بعد 8 ساعات", L"بعد 12 ساعة" },
+    { L"بعد دقيقة، للتجربة", L"بعد نص ساعة", L"بعد ساعة", L"بعد ساعتين", L"بعد 4 ساعات", L"بعد 8 ساعات", L"بعد 12 ساعة" },
     L"خلي الشاشة منورة كمان", L"كمّل والغطا مقفول (على الشاحن)", L"اقف عند 20% بطارية", L"افتح مع ويندوز وإنت واقف",
     L"Sahran: سهران", L"Sahran: واقف",
     L"شغّله", L"وقّفه", L"افتح سهران", L"اقفل خالص",
